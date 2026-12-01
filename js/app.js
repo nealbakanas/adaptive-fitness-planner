@@ -97,13 +97,25 @@ function removeSession(s) {
 // does: it stays under its own date in History, and what you log now counts for today. Returns whether anything changed.
 const LIVE_HOURS = 4;
 const lastActivity = s => state.sets.reduce((m, x) => (x.sessionId === s.id && x.done && x.loggedAt > m ? x.loggedAt : m), Math.max(s.checkinAt ?? 0, s.reopenedAt ?? 0, s.pausedAt ?? 0));
+function hasLoggedWork(s) {
+  return state.sets.some(x => x.sessionId === s.id && x.done)
+    || (s.mobility || []).some(it => it.sets.some(x => x.done))
+    || !!(s.hr?.v?.length);
+}
 function closeStale() {
   const today = L.dayKey(), now = Date.now();
-  let changed = false;
+  let changed = false, snapped = false;
   for (const s of [...state.sessions]) {
     if ((s.status !== 'open' && s.status !== 'paused') || s.day === today) continue;
     if (now - lastActivity(s) < LIVE_HOURS * 3600e3) s.day = today;
-    else endSession(s);
+    else {
+      // Snapshot before auto-dropping an unfinished session that was paused or customized, so it can be recovered from Vault.
+      if (!hasLoggedWork(s) && !snapped && (s.status === 'paused' || s.swaps?.length || s.removed?.length || s.blocks?.length)) {
+        snapshotNow('before-stale-close');
+        snapped = true;
+      }
+      endSession(s);
+    }
     changed = true;
   }
   for (const m of [...state.mobility.sessions]) if (m.status === 'open' && m.day !== today) { endMobility(m); changed = true; }
@@ -120,8 +132,7 @@ function rollDay() {
 }
 
 function endSession(s) {
-  const mobDone = (s.mobility || []).some(it => it.sets.some(x => x.done));
-  if (state.sets.some(x => x.sessionId === s.id && x.done) || mobDone) {
+  if (hasLoggedWork(s)) {
     s.status = 'done';
     state.sets = state.sets.filter(x => x.sessionId !== s.id || x.done);
     if (s.mobility) s.mobility = trimMobility(s.mobility);
@@ -3257,7 +3268,7 @@ function settingsSchemes() {
 
 // How a snapshot came about, for the saved-copies list.
 const SNAP_LABEL = { daily: 'daily', 'before-import': 'before an import', 'before-setup': 'before setup', 'before-paste': 'before restoring a backup',
-  'before-restore': 'before restoring a saved copy', 'before-erase': 'before erasing everything', recovered: 'found at startup' };
+  'before-restore': 'before restoring a saved copy', 'before-erase': 'before erasing everything', 'before-stale-close': 'before closing an unfinished workout', recovered: 'found at startup' };
 
 // Loads what Backup and data shows about the copy on this device (it lives in IndexedDB, so it arrives a moment later).
 async function loadVault() {

@@ -1685,6 +1685,36 @@ test('merge: settings merge key by key; whole states keep both devices\' work an
   ok(m.equipment.includes('sled') && m.savedAt === 2000 && m.timer.endsAt === 1);
   eq(migrate(m).version, 37);
 });
+test('merge: intervals.presets, programs.verticals, string sets, and device-local live state', () => {
+  const base = seed();
+  base.morning.parts = ['Knee', 'Hip'];
+  base.programs.aa2 = { startedAt: 1, week: 2, day: 1, finished: false, verticals: [{ week: 1, value: 28, at: 10 }] };
+  const local = structuredClone(base), remote = structuredClone(base);
+  local.savedAt = 2000; remote.savedAt = 1000;
+  // Concurrent preset additions & remote deletion of a base preset
+  local.intervals.presets.push({ id: 'iv-local', name: 'Local', work: 30, rest: 15, rounds: 6 });
+  remote.intervals.presets.push({ id: 'iv-remote', name: 'Remote', work: 40, rest: 20, rounds: 5 });
+  // Concurrent vertical jump logs
+  local.programs.aa2.verticals.push({ week: 2, value: 29, at: 20 });
+  remote.programs.aa2.verticals.push({ week: 3, value: 30, at: 30 });
+  // Three-way string sets: local removes Hip, remote adds Ankle; local removes box, remote adds sled
+  local.morning.parts = ['Knee'];
+  remote.morning.parts = ['Knee', 'Hip', 'Ankle'];
+  local.equipment = local.equipment.filter(x => x !== 'box');
+  remote.equipment.push('sled');
+  // Live ephemeral state stays local
+  local.intervalRun = { cfg: { name: 'Tabata' }, startedAt: 100 };
+  local.hrTrack = { id: 'ht-1', activity: 'Run', startedAt: 100, hr: { t0: 100, step: 5, v: [140], max: 140 } };
+  remote.intervalRun = { cfg: { name: 'Other' }, startedAt: 200 };
+  remote.hrTrack = null;
+  const m = mergeStates(base, local, remote);
+  ok(m.intervals.presets.some(p => p.id === 'iv-local') && m.intervals.presets.some(p => p.id === 'iv-remote'), 'both new presets kept');
+  eq(m.programs.aa2.verticals.map(v => v.week).sort((a, b) => a - b), [1, 2, 3], 'all weekly verticals kept');
+  eq(m.morning.parts, ['Knee', 'Ankle'], 'morning.parts respects additions and deletions');
+  ok(!m.equipment.includes('box') && m.equipment.includes('sled'), 'equipment respects additions and deletions');
+  eq(m.intervalRun?.cfg.name, 'Tabata', 'local intervalRun kept');
+  eq(m.hrTrack?.id, 'ht-1', 'local hrTrack kept');
+});
 test('sync plan: what to do for each situation', () => {
   const P = o => Sync.planSync({ hasBase: true, baseRev: 3, remote: { rev: 3 }, localChanged: false, localEmpty: false, baseHadData: true, remoteEmpty: false, ...o }).action;
   eq(P({ remote: null }), 'upload');
@@ -2174,6 +2204,27 @@ atest('sync: the other device saved and this one changed nothing: it is pulled, 
     eq(Cloud.record().baseRev, 2);
     ok((await V.list()).some(x => x.reason === 'before-sync'), 'what was here is kept');
     eq((await Sync.sync()).kind, 'none');
+  });
+});
+atest('sync: live intervalRun and hrTrack stay local (never dirty sync or get wiped by pull)', async () => {
+  const fake = globalThis.__fake = await signedInDevice();
+  await withFake(async () => {
+    await Sync.sync();
+    // Starting an interval timer or HR track shouldn't trigger an upload or leak into the cloud row.
+    Store.state.intervalRun = { cfg: { name: 'EMOM' }, startedAt: Date.now() };
+    Store.state.hrTrack = { id: 'ht-live', activity: 'Ride', startedAt: Date.now(), hr: { t0: Date.now(), step: 5, v: [135], max: 135 } };
+    Store.save();
+    eq((await Sync.sync()).kind, 'none', 'live intervalRun/hrTrack do not dirty fingerprint');
+    // A pull from another device must not wipe the live intervalRun or hrTrack on this device.
+    const theirs = structuredClone(fake.row(EMAIL).data);
+    theirs.settings.bodyweight = 185; theirs.savedAt = Date.now() + 5;
+    fake.putRow(EMAIL, theirs);
+    const r = await Sync.sync();
+    eq(r.kind, 'pulled');
+    eq(Store.state.settings.bodyweight, 185);
+    eq(Store.state.intervalRun?.cfg.name, 'EMOM', 'live intervalRun survived pull');
+    eq(Store.state.hrTrack?.id, 'ht-live', 'live hrTrack survived pull');
+    eq([fake.row(EMAIL).data.intervalRun, fake.row(EMAIL).data.hrTrack], [null, null], 'cloud row never stores live state');
   });
 });
 atest('sync: a set logged while the account\'s copy downloads is kept (merged, not overwritten)', async () => {

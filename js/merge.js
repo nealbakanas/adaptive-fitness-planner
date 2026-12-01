@@ -25,9 +25,9 @@ export function mergeObject(b, l, r, newer) {
   return out;
 }
 
-// Arrays of records with an `id`: the union, with deletions. Local order first, then what only the other side has.
-export function mergeById(base, local, remote, newer) {
-  const B = new Map((base ?? []).map(x => [x.id, x])), L = new Map((local ?? []).map(x => [x.id, x])), R = new Map((remote ?? []).map(x => [x.id, x]));
+// Arrays of records with a key (default `id`): the union, with deletions. Local order first, then what only the other side has.
+export function mergeById(base, local, remote, newer, key = x => x.id) {
+  const B = new Map((base ?? []).map(x => [key(x), x])), L = new Map((local ?? []).map(x => [key(x), x])), R = new Map((remote ?? []).map(x => [key(x), x]));
   const keep = id => {
     const b = B.get(id), l = L.get(id), r = R.get(id);
     if (l && r) return b === undefined ? (same(l, r) ? l : newer === 'local' ? l : r) : pick(b, l, r, newer);
@@ -40,23 +40,51 @@ export function mergeById(base, local, remote, newer) {
   return out;
 }
 
+// Three-way merge of string sets (equipment, morning.parts): keeps additions on either side, respects deletions when base exists.
+export function mergeStringSet(base, local, remote) {
+  const B = new Set(base ?? []), L = new Set(local ?? []), R = new Set(remote ?? []);
+  const out = [];
+  for (const v of [...L, ...[...R].filter(x => !L.has(x))]) {
+    const inL = L.has(v), inR = R.has(v);
+    if ((inL && inR) || (inL && !B.has(v)) || (inR && !B.has(v))) out.push(v);
+  }
+  return out;
+}
+
 const ARRAYS = ['sessions', 'sets', 'exercises', 'families', 'slots', 'schemes', 'plans', 'locations', 'reviews', 'blocks'];
 const OBJECTS = ['settings', 'tiers', 'programs', 'imports', 'intervals'];
 const MOBILITY_ARRAYS = ['exercises', 'routines', 'sessions'];
 
-// Merges two whole states. `base` may be null. Returns a new state (not yet migrated). `timer` stays this device's.
+// Merges two whole states. `base` may be null. Returns a new state (not yet migrated). Live timers/HR stay this device's.
 export function mergeStates(base, local, remote) {
   const newer = (local.savedAt ?? 0) >= (remote.savedAt ?? 0) ? 'local' : 'remote';
   const out = { ...remote, ...local };
   for (const k of ARRAYS) out[k] = mergeById(base?.[k], local[k], remote[k], newer);
   for (const k of OBJECTS) out[k] = mergeObject(base?.[k], local[k], remote[k], newer);
+  if (local.intervals?.presets || remote.intervals?.presets) {
+    out.intervals = { ...out.intervals, presets: mergeById(base?.intervals?.presets, local.intervals?.presets, remote.intervals?.presets, newer) };
+  }
+  for (const pid of Object.keys(out.programs ?? {})) {
+    if (local.programs?.[pid]?.verticals || remote.programs?.[pid]?.verticals) {
+      out.programs[pid] = {
+        ...out.programs[pid],
+        verticals: mergeById(base?.programs?.[pid]?.verticals, local.programs?.[pid]?.verticals, remote.programs?.[pid]?.verticals, newer, v => v.week),
+      };
+    }
+  }
   out.mobility = { ...mergeObject(base?.mobility, local.mobility, remote.mobility, newer) };
   for (const k of MOBILITY_ARRAYS) out.mobility[k] = mergeById(base?.mobility?.[k], local.mobility?.[k], remote.mobility?.[k], newer);
   out.block = pick(base?.block ?? null, local.block ?? null, remote.block ?? null, newer); // the running program block, whole
-  out.morning = { ...mergeObject(base?.morning, local.morning, remote.morning, newer), log: mergeById(base?.morning?.log, local.morning?.log, remote.morning?.log, newer) };
-  out.equipment = [...new Set([...(local.equipment ?? []), ...(remote.equipment ?? [])])];
+  out.morning = {
+    ...mergeObject(base?.morning, local.morning, remote.morning, newer),
+    parts: mergeStringSet(base?.morning?.parts, local.morning?.parts, remote.morning?.parts),
+    log: mergeById(base?.morning?.log, local.morning?.log, remote.morning?.log, newer),
+  };
+  out.equipment = mergeStringSet(base?.equipment, local.equipment, remote.equipment);
   out.version = Math.max(local.version ?? 0, remote.version ?? 0);
   out.savedAt = Math.max(local.savedAt ?? 0, remote.savedAt ?? 0) || null;
   out.timer = local.timer ?? null;
+  out.intervalRun = local.intervalRun ?? null;
+  out.hrTrack = local.hrTrack ?? null;
   return out;
 }

@@ -8,8 +8,8 @@ import * as Vault from './vault.js';
 import * as Store from './store.js';
 import { mergeStates } from './merge.js';
 
-// What the data looks like for comparing: without the save stamp and this device's running rest timer.
-export const fingerprint = s => JSON.stringify({ ...s, savedAt: null, timer: null });
+// What the data looks like for comparing: without the save stamp and this device's live ephemeral state (rest timer, interval timer, HR track).
+export const fingerprint = s => JSON.stringify({ ...s, savedAt: null, timer: null, intervalRun: null, hrTrack: null });
 const isEmpty = s => !s.sets.some(x => x.done) && !s.sessions.some(x => x.firstSetAt);
 const BASE = 'cloudBase';
 
@@ -52,10 +52,12 @@ async function recordBase(fp, rev) {
   await Vault.putKey(BASE, fp);
 }
 
-// Takes `next` as this device's data (after a snapshot of what's here).
+// Takes `next` as this device's data (after a snapshot of what's here), keeping live device-local state.
 function applyLocal(next) {
   Store.snapshotNow('before-sync');
   next.timer = Store.state.timer ?? null;
+  next.intervalRun = Store.state.intervalRun ?? null;
+  next.hrTrack = Store.state.hrTrack ?? null;
   Store.replaceState(next);
   return Store.state;
 }

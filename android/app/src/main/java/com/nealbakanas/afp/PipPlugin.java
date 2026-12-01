@@ -26,6 +26,12 @@ public class PipPlugin extends Plugin {
         instance = this;
     }
 
+    @Override
+    protected void handleOnDestroy() {
+        if (instance == this) instance = null;
+        super.handleOnDestroy();
+    }
+
     private boolean supported() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             && getActivity().getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
