@@ -4,5 +4,5 @@ import { cpSync, rmSync, mkdirSync } from 'node:fs';
 const files = ['index.html', 'offline.html', 'styles.css', 'manifest.json', 'sw.js', 'js', 'icons', 'vendor'];
 rmSync('www', { recursive: true, force: true });
 mkdirSync('www');
-for (const f of files) cpSync(f, `www/${f}`, { recursive: true, filter: src => !/(^|\/)(tests|smoke|fake-[^/]*|native-entry)\.js$/.test(src) });
+for (const f of files) cpSync(f, `www/${f}`, { recursive: true, filter: src => !/(^|\/)(tests|smoke|recovery|native-smoke|fake-[^/]*|native-entry)\.js$/.test(src.replace(/\\/g, '/')) });
 console.log(`www/: ${files.join(', ')}`);

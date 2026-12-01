@@ -3,7 +3,8 @@
   "private": true,
   "description": "The Android app (Capacitor) around the web app. The web app itself needs no build; see README → Android app.",
   "scripts": {
-    "www": "node scripts/www.mjs",
+    "check:shell": "node scripts/check-shell.mjs",
+    "www": "node scripts/check-shell.mjs && node scripts/www.mjs",
     "native": "esbuild js/native-entry.js --bundle --format=esm --minify --legal-comments=none --outfile=vendor/capacitor/native.js",
     "sync": "npm run www && npx cap sync android",
     "apk": "npm run sync && cd android && ./gradlew assembleRelease"
