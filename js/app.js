@@ -15,15 +15,6 @@ import * as HR from './hr.js';
 import * as Ph from './photos.js';
 import * as Ft from './foot.js';
 import * as U from './usage.js';
-
-// In the Android app (Capacitor), the native plugins: Bluetooth LE, notifications, keep-awake, a foreground service.
-// The browser version never loads them.
-const NATIVE = !!globalThis.Capacitor?.isNativePlatform?.();
-if (NATIVE && !globalThis.AFPNative) { try { await import('../vendor/capacitor/native.js'); } catch (e) { console.warn('Native plugins not loaded', e); } }
-const Nat = () => globalThis.AFPNative ?? null;
-// Whether the app is in the background (Capacitor's pause and resume: the page never turns "hidden" in the app, since
-// Capacitor keeps it running). While it is, the notifications stand in for the beeps, so the beeps stay quiet.
-let nativeAway = false;
 import * as Sync from './sync.js';
 import * as L from './logic.js';
 import * as FN from './fitnotes.js';
@@ -31,31 +22,23 @@ import * as G from './goals.js';
 import * as M from './mobility.js';
 import * as P from './programs.js';
 import * as O from './onboard.js';
+import { TABS, INTENTS, LEANS, TIMES, REASONS, METRICS, WEEKDAYS, esc, round, opts, toast } from './ui-core.js';
+import { NATIVE, Nat, Pip, UPDATE_KEY, isNativeAway, pipBtn, initNative, nativeTimerAlerts, toeNotify, syncRecording, syncPipAuto, checkAppUpdate, updateDue, updateLink, startNative } from './ui-native.js';
+import { photoFocus, slidesOn, photosCard, syncSlides } from './ui-slideshow.js';
 
 const appEl = document.getElementById('app');
 const navEl = document.getElementById('nav');
 const sheetEl = document.getElementById('sheet');
 
-const TABS = [['today', 'Today'], ['week', 'Week'], ['timer', 'Timer'], ['heart', 'Heart'], ['library', 'Library'], ['plans', 'Plans'], ['more', 'Settings']];
-const INTENTS = [['auto', 'You pick'], ['heavy', 'Heavy'], ['sweat', 'Sweat'], ['easy', 'Easy']];
-const LEANS = [['either', 'Either'], ['upper', 'Upper body'], ['lower', 'Lower body']];
-const TIMES = [10, 15, 20, 30, 45, 60, 90];
-const REASONS = ['Equipment busy', 'Pain / niggle', 'Preference', 'Variety', 'Time'];
-const METRICS = [['load_reps', 'Load × reps'], ['reps', 'Reps only'], ['time', 'Time'], ['distance', 'Distance'], ['none', 'None']];
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
 const ui = { tab: 'today', ci: defaultCheckin(), sheet: null, plan: null, whyOpen: false, libQuery: '', focus: null, setPage: null, history: null, mix: { T1: 0, T2: 1, T3: 6 }, mixOpen: false };
 
 // ---------- helpers ----------
 
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const exOf = id => L.byId(state.exercises, id);
 const famOf = id => L.byId(state.families, id);
 const schOf = id => L.byId(state.schemes, id);
 const slotLabel = sl => `${sl.tier} ${exOf(sl.exerciseId)?.name ?? famOf(sl.familyId)?.name ?? '?'}`;
 const unit = () => state.settings.unit;
-const round = x => Math.round(x);
-const opts = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(t)}</option>`).join('');
 
 function defaultCheckin() {
   const last = state.sessions.filter(s => s.source !== 'imported').sort((a, b) => b.checkinAt - a.checkinAt)[0];
@@ -65,21 +48,6 @@ function defaultCheckin() {
     minutes: last?.minutes ?? 45,
     fatigue: Mo.entryFor(state)?.energy ? 6 - Mo.entryFor(state).energy : 2, sleep: null, intent: 'auto', lean: 'either', split: false, jumps: false, cond: false, condPair: false,
   };
-}
-
-function toast(msg, undo = null) {
-  const t = document.createElement('div');
-  t.className = 'toast';
-  t.textContent = msg;
-  if (undo) {
-    const b = document.createElement('button');
-    b.className = 'link';
-    b.textContent = 'Undo';
-    b.onclick = () => { t.remove(); undo(); };
-    t.append(' ', b);
-  }
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), undo ? 5000 : 2200);
 }
 
 function currentSession() {
@@ -470,7 +438,7 @@ function unlockAudio() {
 // volume still caps it: the beeps and your music share that slider.
 let loudOut = null;
 function beep(count = 1, freq = 880) {
-  if (!audioCtx || !timerCfg().sound || nativeAway) return;
+  if (!audioCtx || !timerCfg().sound || isNativeAway()) return;
   const loud = timerCfg().loud !== false;
   if (loud && !loudOut) {
     const comp = audioCtx.createDynamicsCompressor();
@@ -662,10 +630,10 @@ function syncTimerToWorker(force = false) {
   // The app: only when the rest timer or an interval run changes (this runs on every tick, background included), and
   // scheduled only while the app is away; back in the app, cancelled.
   if (Nat()?.LocalNotifications) {
-    const r = state.intervalRun, key = `${state.timer?.endsAt ?? ''}|${r ? `${r.startedAt}|${r.pausedAt ?? ''}` : ''}|${nativeAway}`;
+    const r = state.intervalRun, key = `${state.timer?.endsAt ?? ''}|${r ? `${r.startedAt}|${r.pausedAt ?? ''}` : ''}|${isNativeAway()}`;
     if (!force && key === syncedNative) return;
     syncedNative = key;
-    return nativeTimerAlerts(nativeAway || document.visibilityState !== 'visible');
+    return nativeTimerAlerts(isNativeAway() || document.visibilityState !== 'visible');
   }
   const endsAt = state.timer?.endsAt ?? null;
   if (!force && endsAt === syncedEndsAt) return;
@@ -676,214 +644,6 @@ function syncTimerToWorker(force = false) {
   navigator.serviceWorker.ready.then(reg => reg.active?.postMessage({
     type: 'rest', id: String(endsAt), endsAt: wanted ? endsAt : null, next: state.timer?.next ?? null,
   }));
-}
-
-// ---------- the Android app: notifications, reminders, recording with the screen off, the back button ----------
-// Ids: 7001 rest over; 7010-7059 interval phases; 7101-7107 morning check; 7111-7117 foot strength; 7201 the toe; 7300 recording.
-const N = { rest: 7001, phases: 7010, morning: 7101, foot: 7111, toe: 7201, recording: 7300 };
-const notif = () => Nat()?.LocalNotifications;
-const cancelIds = ids => notif()?.cancel({ notifications: ids.map(id => ({ id })) }).catch(() => {});
-const range = (a, n) => Array.from({ length: n }, (_, i) => a + i);
-async function notifyAt(list) {
-  if (!list.length || !notif()) return;
-  try { await notif().schedule({ notifications: list.map(x => ({ channelId: x.id < N.morning ? 'timers' : 'reminders', ...x, smallIcon: 'ic_stat_afp', schedule: x.at ? { at: new Date(x.at), allowWhileIdle: true } : x.schedule, at: undefined })) }); }
-  catch (e) { console.warn('notification', e); }
-}
-// With the app in the background (screen off, another app): the rest timer's end, and the interval timer's next phases,
-// as notifications at the right moment (JavaScript doesn't run reliably there). Coming back cancels them.
-async function nativeTimerAlerts(hidden) {
-  await cancelIds([N.rest, ...range(N.phases, 50)]);
-  if (!hidden) return;
-  const t = state.timer, now = Date.now();
-  if (t && t.kind !== 'work' && t.endsAt > now) await notifyAt([{ id: N.rest, title: 'Rest over', body: t.next ? `Next: ${t.next}` : 'Time for your next set', at: t.endsAt }]);
-  const run = state.intervalRun;
-  // (Not while a heart-rate target holds the clock: its timing depends on your heart rate.)
-  if (run && !run.pausedAt && !(run.cfg.hr?.hold && HR.live.status !== 'off')) {
-    const list = I.phases(run.cfg), ms = I.elapsed(run), at = I.phaseAt(list, ms);
-    if (at) {
-      const out = [];
-      let start = now + (I.phaseStart(list, at.i + 1) - ms);
-      for (let i = at.i + 1; i <= list.length && out.length < 50; i++) {
-        const p = list[i];
-        out.push({ id: N.phases + out.length, title: p ? phaseName(run.cfg, p) : 'Done', body: p?.cue ?? run.cfg.name, at: start });
-        if (!p) break;
-        start += p.secs * 1000;
-      }
-      await notifyAt(out);
-    }
-  }
-}
-// Reminders (Settings → Reminders): the morning check and foot strength at your times, for the next 7 days, skipping
-// today once it's done. Rescheduled after each save.
-const REMIND = [['morning', 'Morning check', 'Energy and your left big toe: 10 seconds.'], ['foot', 'Foot strength', '12-15 minutes, barefoot. Or the desk part.']];
-function remindDone(k, day) {
-  if (k === 'morning') return (state.morning?.log ?? []).some(e => e.day === L.dayKey(day));
-  const b = L.weekBounds(state, day);
-  return !!Ft.week(state, b.start, b.end, day)?.doneToday;
-}
-let remindTimer = null;
-function scheduleReminders() {
-  clearTimeout(remindTimer);
-  remindTimer = setTimeout(async () => {
-    if (!notif()) return;
-    const r = state.settings.reminders ?? {}, out = [];
-    for (const [k, title, body] of REMIND) {
-      const base = N[k];
-      await cancelIds(range(base, 7));
-      const m = /^(\d{1,2}):(\d{2})$/.exec(r[k] ?? '');
-      if (!m) continue;
-      for (let d = 0; d < 7; d++) {
-        const at = new Date(); at.setDate(at.getDate() + d); at.setHours(Number(m[1]), Number(m[2]), 0, 0);
-        if (at.getTime() <= Date.now() || (d === 0 && remindDone(k, Date.now()))) continue;
-        out.push({ id: base + d, title, body, at: at.getTime() });
-      }
-    }
-    await notifyAt(out);
-  }, 1500);
-}
-// The toe over 3/10 two mornings running: a notification as well as the banner, once a day.
-function toeNotify() {
-  const w = Ft.toeWarning(state);
-  if (!w || !notif() || state.settings.toeNotified === L.dayKey()) return;
-  state.settings.toeNotified = L.dayKey(); save();
-  notifyAt([{ id: N.toe, title: `${Ft.PAIN_PART} over ${Ft.PAIN_LIMIT}/10 two mornings`, body: `${w.join(', ')}. Ease off: easier levels, skip calf raises; get it checked if it keeps up.`, at: Date.now() + 1000 }]);
-}
-// Recording heart rate with the screen off: a foreground service (and its notification) while the strap is connected
-// and something is recording: an activity, a timer or a workout.
-let recording = false;
-function syncRecording() {
-  const fs = Nat()?.ForegroundService;
-  if (!fs) return;
-  const want = HR.live.status !== 'off' && !!(state.hrTrack || state.intervalRun || currentSession());
-  if (want === recording) return;
-  recording = want;
-  const what = state.hrTrack?.activity ?? (state.intervalRun ? state.intervalRun.cfg.name : 'Workout');
-  (want ? fs.startForegroundService({ id: N.recording, title: 'Recording heart rate', body: what, smallIcon: 'ic_stat_afp', serviceType: 16, silent: true })
-    : fs.stopForegroundService()).catch(e => { recording = !want; console.warn('foreground service', e); });
-}
-// The back button: close a sheet, then step back out of a page, then leave the app in the background.
-function nativeBack() {
-  if (ui.sheet) return closeSheet();
-  const back = [[() => ui.heart?.detail, () => { ui.heart.detail = null; }], [() => ui.setPage, () => { ui.setPage = null; }], [() => ui.history, () => { ui.history = null; }],
-    [() => ui.tomorrow, () => { ui.tomorrow = null; }], [() => ui.program, () => { ui.program = null; }], [() => ui.plan, () => { ui.plan = null; }], [() => ui.mobRoutine, () => { ui.mobRoutine = null; }],
-    [() => ui.tab !== 'today', () => { ui.tab = 'today'; }]].find(([is]) => is());
-  if (back) { back[1](); render(); window.scrollTo(0, 0); return; }
-  if (Pip() && pipAutoOn()) return Pip().enter().catch(() => Nat().App.minimizeApp().catch(() => {}));
-  Nat().App.minimizeApp().catch(() => {});
-}
-// ---------- a new APK (the app only) ----------
-// The app loads the live site, so most changes need nothing installed; a change to the native side needs a new APK. The
-// "Android app" release says which build it holds ("Build N", the APK's versionCode): checked against this one on start
-// and when you come back (every 6 hours at most), with a banner on Today to download it. Later hides it until a newer one.
-const RELEASE_API = 'https://api.github.com/repos/nealbakanas/adaptive-fitness-planner/releases/tags/android';
-const UPDATE_KEY = `${globalThis.AFP_STORAGE_KEY ?? 'afp.v1'}.appUpdate`;
-let updateCheckedAt = 0;
-async function checkAppUpdate(force = false) {
-  const app = Nat()?.App;
-  if (!app?.getInfo || (!force && Date.now() - updateCheckedAt < 6 * 3600e3)) return;
-  updateCheckedAt = Date.now();
-  try {
-    const [info, res] = await Promise.all([app.getInfo(), fetch(RELEASE_API, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } })]);
-    if (!res.ok) throw new Error(`release ${res.status}`);
-    const rel = await res.json();
-    ui.appUpdate = {
-      installed: Number(info.build) || 0, latest: Number(/Build (\d+)/.exec(rel.body ?? '')?.[1]) || 0,
-      url: rel.assets?.find(a => /\.apk$/.test(a.name))?.browser_download_url ?? rel.html_url,
-    };
-  } catch (e) { if (force) toast('Couldn’t check: are you online?'); updateCheckedAt = 0; return; }
-  render();
-  if (force && !updateDue()) toast('The app is up to date');
-}
-const updateDue = () => { const u = ui.appUpdate; return !!u && u.latest > u.installed; };
-// (A plain link: the app opens other sites in the browser, which downloads the APK; opening it installs over this one.)
-const updateLink = (label, cls = 'link') => `<a class="${esc(cls)}" href="${esc(ui.appUpdate.url)}">${label}</a>`;
-
-// ---------- pop-out (picture-in-picture: the app's PipPlugin) ----------
-// The app in a small window over other apps (a video full screen): the clock and heart rate, big. The ⧉ button pops it
-// out, and so does going home while a timer runs or an activity is being tracked (Timer → Pop out when I leave). In the
-// window the app isn't away: beeps and the voice carry on, and the timer needs no notifications.
-const Pip = () => (Nat()?.Pip && Nat().Capacitor?.isPluginAvailable?.('Pip') ? Nat().Pip : null);
-const pipEl = Object.assign(document.createElement('div'), { id: 'pip', hidden: true });
-document.body.append(pipEl);
-let pipOn = false, pipAuto = null;
-const pipAutoOn = () => timerCfg().pip !== false && !!(state.intervalRun || state.timer || state.hrTrack);
-const pipBtn = () => (Pip() ? '<button class="pipbtn" data-act="pipGo" aria-label="Pop out over other apps">⧉</button>' : '');
-function syncPipAuto() {
-  const p = Pip(), want = pipAutoOn();
-  if (!p || want === pipAuto) return;
-  pipAuto = want;
-  p.setAuto({ on: want }).catch(() => {});
-}
-// What the window shows: the interval timer's phase and clock, else the rest (or hold) timer, else the activity being
-// tracked; and the heart rate with its % of max, coloured by zone.
-function pipInner() {
-  const run = state.intervalRun, t = state.timer, tr = state.hrTrack;
-  let phase = '', big = '', sub = '', kind = '';
-  if (run) {
-    const list = I.phases(run.cfg), ms = I.elapsed(run), at = I.phaseAt(list, ms);
-    if (at) {
-      kind = at.phase.kind;
-      phase = `${phaseName(run.cfg, at.phase)}${run.pausedAt ? ' · paused' : ''}`;
-      big = clock(at.phase.open ? Math.floor((ms - I.phaseStart(list, at.i)) / 1000) : at.rem);
-      sub = at.next ? `Next: ${phaseName(run.cfg, at.next)}` : '';
-    } else { phase = run.cfg.name; big = 'Done'; }
-  } else if (t?.kind === 'work') {
-    const ph = workPhase(t);
-    if (ph) { kind = ph.p.hold ? 'work' : 'prep'; phase = ph.p.label; big = clock(ph.rem); }
-  } else if (t) {
-    const rem = Math.round((t.endsAt - Date.now()) / 1000);
-    kind = rem <= 0 ? 'work' : 'rest'; phase = rem <= 0 ? 'Go' : 'Rest'; big = rem <= 0 ? `+${clock(-rem)}` : clock(rem); sub = t.next ? `Next: ${t.next}` : '';
-  } else if (tr) { phase = tr.activity; big = clock(Math.floor((Date.now() - tr.startedAt) / 1000)); }
-  const b = hrBasis(), bpm = HR.fresh() ? HR.live.bpm : null, z = HR.zoneOf(b, bpm);
-  const hr = bpm ? `<div class="piphr ${z ? `z${z}` : ''}">♥ ${esc(bpm)}${b ? `<small>${esc(Math.round(HR.pctOf(b, bpm)))}%</small>` : ''}</div>`
-    : HR.live.status !== 'off' ? '<div class="piphr">♥ …</div>' : '';
-  if (!big && !hr) return '<div class="pipin"><div class="pipphase">Nothing running</div></div>';
-  return `<div class="pipin ${esc(kind)} ${big ? '' : 'hronly'}">${phase ? `<div class="pipphase">${esc(phase)}</div>` : ''}${big ? `<div class="pipclock">${esc(big)}</div>` : ''}${hr}${sub ? `<div class="pipsub">${esc(sub)}</div>` : ''}</div>`;
-}
-function showPip(on) {
-  pipOn = on;
-  document.body.classList.toggle('pip', on);
-  pipEl.hidden = !on;
-  pipEl.innerHTML = on ? pipInner() : '';
-}
-setInterval(() => { if (pipOn) pipEl.innerHTML = pipInner(); }, 250);
-// Away (in the background, not in the window): notifications for the timer, beeps off. Back: the other way round.
-function setAway(v) {
-  if (nativeAway === v) return;
-  nativeAway = v;
-  syncTimerToWorker(true);
-  if (!v) { tickTimer(); render(); }
-}
-
-async function startNative() {
-  const n = Nat();
-  if (!n) return;
-  n.App.addListener('backButton', nativeBack);
-  // Going into the window pauses the app too: it's only away when it isn't in the window.
-  n.App.addListener('pause', async () => {
-    U.pause(); flushVault();
-    const st = await Pip()?.status().catch(() => null);
-    if (!st?.pip) setAway(true);
-  });
-  n.App.addListener('resume', () => { showPip(false); setAway(false); U.resume(); tickTimer(); render(); checkAppUpdate(); });
-  // The window closed (✕, or swiped away) leaves the app in the background; opened full screen, it resumes.
-  Pip()?.addListener('pipChange', async ({ on }) => {
-    showPip(!!on);
-    if (on) return setAway(false);
-    const st = await Pip().status().catch(() => null);
-    if (st && !st.resumed && !st.pip) setAway(true);
-  });
-  try { if ((await n.LocalNotifications.checkPermissions()).display === 'prompt') await n.LocalNotifications.requestPermissions(); } catch { /* asked later */ }
-  // Timers pop up on screen with sound and vibration; reminders just sound.
-  try {
-    await n.LocalNotifications.createChannel({ id: 'timers', name: 'Rest and interval timers', description: 'Rest over, and each interval phase, while the app is in the background', importance: 5, visibility: 1, vibration: true });
-    await n.LocalNotifications.createChannel({ id: 'reminders', name: 'Reminders', description: 'The morning check and foot strength', importance: 4, visibility: 1, vibration: true });
-  } catch (e) { console.warn('notification channels', e); }
-  onSave(scheduleReminders);
-  HR.onChange(syncRecording);
-  scheduleReminders();
-  toeNotify();
-  checkAppUpdate();
 }
 
 async function enableNotifications(el) {
@@ -1010,7 +770,7 @@ function render() {
   appEl.innerHTML = globalBanners() + views[ui.tab]();
   renderSheet();
   renderTimer();
-  syncSlides();
+  syncSlides(ui);
   syncRecording();
   U.screen(screenName());
   if (ui.focus) {
@@ -1203,8 +963,7 @@ function zoneWeekText(from, to) {
 // ---------- calories from heart rate ----------
 // Lifting: heart rate climbs with the strain of a heavy set far more than the energy it burns, so calories from heart
 // rate run high. Those numbers are marked rough. (A workout here with sets logged at T1-T3 or technique counts as lifting.)
-const LIFT_TIERS = new Set(['T1', 'T2', 'T3', 'TECH']);
-const isLifting = s => s.source !== 'activity' && s.source !== 'interval' && state.sets.some(x => x.sessionId === s.id && x.done && LIFT_TIERS.has(x.tier));
+const isLifting = s => s.source !== 'activity' && s.source !== 'interval' && state.sets.some(x => x.sessionId === s.id && x.done && L.isLiftingTier(x.tier));
 // Calories for a session (from its recording), or null without one or without your age, sex and weight: { kcal, rough }.
 function kcalOf(s, from, to) {
   const k = s?.hr ? HR.calories(s.hr, hrWho(), from, to) : null;
@@ -1268,7 +1027,7 @@ function viewTimer() {
         ${d.presetId && !d.presetId.startsWith('iv-') ? '<button class="small quiet" data-act="ivDel">Delete</button>' : ''}</div>
     </div>
     ${timerSoundCard()}
-    ${photosCard()}`;
+    ${photosCard(ui, { frow, switchIn, numIn })}`;
 }
 
 // The max heart-rate test: its steps, what you'll need, and Start. Not editable or saved: it's always the same test.
@@ -1454,64 +1213,6 @@ function viewHeartSession(id) {
     ${s.source === 'activity' ? `<div class="brow"><button class="danger" data-act="heartDelete" data-id="${esc(s.id)}">Delete this activity</button></div>` : ''}`;
 }
 
-// ---------- photos behind the running timer (js/photos.js) ----------
-// Picked from the phone (Android's picker includes Google Photos), kept on this phone only. They crossfade behind the
-// interval timer while it runs on the Timer tab; "Show the photos bigger" shrinks the timer to make room.
-function photosCard() {
-  const n = ui.photoCount ?? 0, ph = state.settings.photos ?? {};
-  return `<div class="label">Photos behind the timer</div><div class="menu">
-      ${n ? frow('Play behind the timer', switchIn('settings.photos.on', ph.on !== false), `${n} photo${n === 1 ? '' : 's'} on this phone`) : ''}
-      ${n ? frow('Change every (seconds)', numIn('settings.photos.every', ph.every ?? 10)) : ''}
-      <label class="menurow"><input type="file" accept="image/*" multiple hidden data-photos>
-        <span class="grow"><span class="name">${ui.photoBusy ? 'Adding photos…' : n ? 'Add more photos' : 'Add photos'}</span><span class="meta">gallery or Google Photos · kept on this phone</span></span></label>
-      ${n ? '<button class="menurow" data-act="photosClear"><span class="grow"><span class="name">Remove all photos</span></span></button>' : ''}</div>`;
-}
-const slidesEl = Object.assign(document.createElement('div'), { id: 'slides', hidden: true });
-slidesEl.setAttribute('aria-hidden', 'true');
-document.body.prepend(slidesEl);
-const slides = { on: false, order: [], i: 0, timer: null };
-// Photos bigger (the timer small at the bottom) unless you chose the timer bigger; remembered.
-const photoFocus = () => state.settings.photos?.focus !== false;
-const slidesOn = () => !!state.intervalRun && ui.tab === 'timer' && !ui.onboard && state.settings.photos?.on !== false && (ui.photoCount ?? 0) > 0;
-// Starts or stops the slideshow to match what's on screen (called after every render).
-async function syncSlides() {
-  const want = slidesOn();
-  document.body.classList.toggle('slideshow', want);
-  document.body.classList.toggle('photofocus', want && photoFocus());
-  if (want === slides.on) return;
-  slides.on = want;
-  clearTimeout(slides.timer);
-  if (!want) {
-    for (const l of slidesEl.children) URL.revokeObjectURL(l.dataset.url);
-    slidesEl.replaceChildren();
-    slidesEl.hidden = true;
-    return;
-  }
-  slides.order = Ph.shuffle(await Ph.ids());
-  slides.i = 0;
-  slidesEl.hidden = false;
-  nextSlide();
-}
-async function nextSlide() {
-  if (!slides.on || !slides.order.length) return;
-  const blob = await Ph.get(slides.order[slides.i++ % slides.order.length]);
-  if (blob && slides.on) {
-    const url = URL.createObjectURL(blob);
-    const layer = document.createElement('div');
-    layer.className = 'slide';
-    layer.dataset.url = url;
-    layer.style.setProperty('--u', `url("${url}")`);
-    const img = new Image();
-    img.alt = '';
-    img.src = url;
-    layer.append(img);
-    slidesEl.append(layer);
-    await img.decode().catch(() => {});
-    requestAnimationFrame(() => layer.classList.add('on'));
-    setTimeout(() => { while (slidesEl.children.length > 1 && slidesEl.firstElementChild !== layer) { URL.revokeObjectURL(slidesEl.firstElementChild.dataset.url); slidesEl.firstElementChild.remove(); } }, 1600);
-  }
-  if (slides.on) slides.timer = setTimeout(nextSlide, Math.max(3, Number(state.settings.photos?.every) || 10) * 1000);
-}
 Ph.count().then(n => { ui.photoCount = n; if (n && (ui.tab === 'timer' || state.intervalRun)) render(); });
 
 // Sound for the timers: beeps loud enough to cut through music, a voice saying what's next, a test.
@@ -1526,7 +1227,7 @@ function timerSoundCard() {
 
 function viewIntervalRun(run) {
   const list = I.phases(run.cfg), ms = I.elapsed(run), at = I.phaseAt(list, ms);
-  const pics = slidesOn();
+  const pics = slidesOn(ui);
   return `<header class="top"><h1>${esc(run.cfg.name)}</h1><div class="hbtns inline">${pipBtn()}${hrPill()}</div></header>
     <div class="ivrun ${esc(at?.phase.kind ?? 'done')}" id="iv-run">${ivRunInner(run, list, at)}</div>
     <div class="ivhr" id="iv-hr">${hrBigInner()}</div>
@@ -6301,6 +6002,7 @@ slimHistory(state);
 if (state.timer && ((!currentSession() && !currentMobility()) || Date.now() - state.timer.endsAt > 10 * 60e3)) state.timer = null;
 save();
 if (O.isNewUser(state)) ui.onboard = O.startDraft(state);
+initNative({ ui, render, closeSheet, currentSession, timerCfg, phaseName, workPhase, clock, hrBasis, syncTimerToWorker, tickTimer });
 render();
 if (!ui.onboard) requestPersist();
 Sync.start(handleSync);

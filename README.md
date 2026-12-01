@@ -1,6 +1,6 @@
-# Adaptive Fitness Planner (Phase 1 prototype)
+# Adaptive Fitness Planner
 
-Single-page web app, no build step, no backend. All data lives in the browser's localStorage; back up from **Settings → Backup and data**.
+Zero-build, single-page ES-module web app (PWA) with a Capacitor Android wrapper. Data lives on-device in `localStorage` mirrored to IndexedDB (`js/vault.js`) with dated snapshots, plus optional Supabase cloud sync (`js/sync.js`); manual backups are under **Settings → Backup and data**.
 
 ## Run
 
@@ -22,15 +22,15 @@ After the first visit it works offline: `sw.js` fetches from the network first (
 |---|---|
 | `js/seed.js` | Seed locations, families, exercises, schemes, slots, tier doses |
 | `js/library.js` | Garage Strength Movement Library: new families, ~230 exercises with their videos, mobility drills (source list in `data/garage-strength-library.md`) |
-| `js/store.js` | Load/save/migrate the single JSON state blob |
-| `js/logic.js` | Pure rules: estimated max, dose crediting, slot scoring, scheme/exercise choice. **What each tier is lives in one table, `TIER`** (strength or not, takes workout time, turned on at check-in, units, or-sets dose, pairable, records, order, warm-up, cap, intent weights); code asks it (`isStrength`, `takesTime`, `requestOf`, `repUnit`…) instead of naming tiers. Extras you turn on at check-in share one path (`REQUESTED`), and a goal held back carries a code (`hold`) the weekly review reads |
+| `js/store.js`, `js/migrations.js` | Load/save the single JSON state blob, IndexedDB mirror hooks, and schema upgrades (v1–v37) |
+| `js/tiers.js`, `js/logic.js` | Pure rules: estimated max, dose crediting, slot scoring, scheme/exercise choice. **What each tier is lives in one table, `TIER` (`js/tiers.js`)** (strength, lifting, takes workout time, turned on at check-in, units, or-sets dose, pairable, records, warm-up, cap, intent weights); code asks it (`isStrength`, `takesTime`, `isLiftingTier`, `requestOf`, `repUnit`…) instead of naming tiers. Extras you turn on at check-in share one path (`REQUESTED`), and a goal held back carries a code (`hold`) the weekly review reads |
 | `js/review.js`, `js/pace.js`, `js/taste.js` | The weekly review, learned pace and learned taste (pure functions) |
-| `js/app.js` | Views, bottom sheets, rest timer, event handling |
+| `js/app.js`, `js/ui-core.js`, `js/ui-native.js`, `js/ui-slideshow.js` | Views, bottom sheets, rest/hold/interval timers, Android/Capacitor bridge & PiP, photo slideshow, event handling |
 | `js/goals.js` | Suggested weekly goals from history (pure functions) |
 | `js/programs.js` | Fixed multi-week programs (Air Alert 2): chart, exercises, progress (pure functions) |
 | `js/fitnotes.js` | FitNotes import: reads a `.fitnotes` backup with sql.js, then plain functions plan and apply the import |
 | `sw.js` | Offline cache and background rest-over notifications |
-| `tests.html`, `smoke.html` | Rules tests and a UI smoke test. Open them in the browser. Each uses its own storage key, so they never touch real data. `smoke.html?fitnotes=<url of a backup>` also runs a full import through the screens and undoes it |
+| `tests.html`, `smoke.html`, `recovery.html`, `native.html` | Rules tests, UI smoke test, 4-phase IndexedDB recovery test, and Android stand-in plugin test (also run in GitHub Actions via `scripts/run-tests.mjs`). Each uses its own storage key/DB, so they never touch real data. `smoke.html?fitnotes=<url of a backup>` also runs a full import through the screens and undoes it |
 
 ## Rule decisions not spelled out in the PRD
 
@@ -249,6 +249,6 @@ Settings → Backup and data → **Import from FitNotes**. Pick the `.fitnotes` 
 - **Usual choice per family** becomes the exercise you did most in the last year, unless you've been logging the current one in this app.
 - **Repeat imports** skip sets already imported (stable ids) and reuse earlier choices. If you log the same workout in both apps, it counts twice.
 
-## Not in Phase 1
+## Known limits & deferred items
 
-Session formats (EMOM/AMRAP/circuits), mobility, regression notices, a progress view, IndexedDB storage (needed before importing much more than 2 years), configurable recovery rules (only "penalize T1 after T1" exists), override analytics beyond the acceptance counts, drag-to-rank (up/down arrows instead), sync. Background rest alerts are best effort: the service worker waits for the timer (up to the browser's ~5 minute limit) and notifies only if the app isn't visible. That works on Android; iOS pauses web apps when locked, and fixing that would need a push server (a P2 backend).
+See [OPEN_ITEMS.md](OPEN_ITEMS.md) for the active backlog. Notable platform limits: IndexedDB is currently a mirror rather than the primary store (needed before importing much more than ~2–4 years of FitNotes history), drag-to-rank uses up/down arrows instead, and iOS pauses web apps when locked (background rest alerts on iOS would require a push server; the Android Capacitor app uses native local notifications).

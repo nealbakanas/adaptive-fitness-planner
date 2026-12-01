@@ -6,6 +6,8 @@
 // are logged in bursts after the fact, so the gaps are cleaned first: a gap under 20 seconds is a burst, one over
 // 15 minutes is a break, and a workout where more than 40% of the gaps were either teaches nothing.
 
+import { takesTime } from './tiers.js';
+
 const MIN = 6e4;
 export const WINDOW_WEEKS = 8;
 export const BURST_SEC = 20;
@@ -27,7 +29,7 @@ export const pacedKey = (exerciseId, tier, paired) => `${exerciseId}|${tier}|${p
 // One workout's timing. Returns { skipped, bursty, gaps, kept, perSet: [{ key, minutes }], warm: [{ key, minutes }],
 // changeovers: [minutes] } (minutes are per set, per warm-up, per changeover). `sets`: the workout's logged sets.
 export function sessionPace(sess, sets, warmDefault = {}) {
-  const blocks = (sess.blocks || []).filter(b => b.tier !== 'JUMP'); // jumps are done during the warm-up
+  const blocks = (sess.blocks || []).filter(b => takesTime(b.tier)); // tiers that take no workout time (jumps) happen in warm-up
   const byId = new Map(blocks.map(b => [b.id, b]));
   const mine = sets.filter(s => s.done && s.loggedAt && byId.has(s.blockId));
   const work = mine.filter(s => !s.warmup).sort((a, b) => a.loggedAt - b.loggedAt);
