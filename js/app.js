@@ -3341,7 +3341,7 @@ function renderSheet() {
   const s = ui.sheet;
   U.sheetShown(s?.type ?? null);
   if (!s) { sheetEl.hidden = true; sheetEl.innerHTML = ''; return; }
-  const body = { bulkMove: sheetBulkMove, footProgress: sheetFootProgress, workoutDone: sheetWorkoutDone, swapEx: sheetSwapEx, swapScheme: sheetSwapScheme, plans: sheetPlans, quickAdd: sheetQuickAdd, editEx: sheetEditEx, rest: sheetRest,
+  const body = { bulkMove: sheetBulkMove, footProgress: sheetFootProgress, workoutDone: sheetWorkoutDone, swapEx: sheetSwapEx, reroll: sheetReroll, swapScheme: sheetSwapScheme, plans: sheetPlans, quickAdd: sheetQuickAdd, editEx: sheetEditEx, rest: sheetRest,
     confirm: sheetConfirm, backupText: sheetBackupText, reviewText: sheetReviewText, pasteImport: sheetPasteImport,
     addEx: sheetAddEx, category: sheetCategory, max: sheetMax, tier: sheetTier, goal: sheetGoal, scheme: sheetScheme, pair: sheetPair, finishAsk: sheetFinishAsk, moreTime: sheetMoreTime, mobPick: sheetMobPick, mobEx: sheetMobEx, exHist: sheetExHist, cloudAsk: sheetCloudAsk }[s.type](s);
   sheetEl.innerHTML = `<div class="panel"><button class="close" data-act="sheetClose" aria-label="Close">✕</button>${body}</div>`;
@@ -3504,6 +3504,22 @@ function findBlock(id) {
 
 function reasonChips(cur) {
   return `<div class="chips">${REASONS.map(r => `<button class="chip ${esc(cur === r ? 'on' : '')}" data-act="reason" data-v="${esc(r)}">${r}</button>`).join('')}</div>`;
+}
+
+function sheetReroll(sh) {
+  const { s, b } = findBlock(sh.blockId);
+  const cur = exOf(b.exerciseId);
+  const loc = L.placeOf(state, s);
+  const opts = L.rerollOptions(state, s, b, { limit: 8 });
+  const row = ({ exercise: a, scheme: sc, lastAt, usual, relation }) => {
+    const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? `last ${ago(lastAt)}` : ''].filter(Boolean);
+    return `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}" data-sc="${esc(sc.id)}">
+      <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
+      <span class="meta">${esc(bits.join(' · '))}</span></button>`;
+  };
+  return `<h3>Replace ${esc(cur.name)}</h3><div class="meta">${esc(b.tier)} · ${esc(loc?.name)}</div>
+    <div class="list">${opts.map(row).join('') || '<p class="muted">No other compatible exercises fit here.</p>'}
+    <button class="row add" data-act="swapAny">Search all exercises ›</button></div>`;
 }
 
 function sheetSwapEx(sh) {
@@ -4325,26 +4341,20 @@ const actions = {
 
   swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'fam', q: '', reason: null }),
   swapScope: d => { ui.sheet.scope = d.v; renderSheet(); },
-  rerollBlock: d => {
-    const { s, b } = findBlock(d.b);
-    if (!s || !b) return;
-    const seen = ui.rerollSeen[b.id] ?? (ui.rerollSeen[b.id] = new Set());
-    seen.add(b.exerciseId);
-    let pick = L.rerollBlock(state, s, b, [...seen]);
-    if (!pick && seen.size > 1) {
-      seen.clear();
-      seen.add(b.exerciseId);
-      pick = L.rerollBlock(state, s, b, [...seen]);
-    }
-    if (!pick) { toast('No other exercise fits here'); return; }
+  rerollBlock: d => openSheet({ type: 'reroll', blockId: d.b }),
+  rerollPick: d => {
+    const { s, b } = findBlock(ui.sheet?.blockId);
+    const ex = exOf(d.id);
+    if (!s || !b || !ex) return;
     const snap = sessionSnap(s);
-    b.exerciseId = pick.exercise.id;
-    b.schemeId = pick.scheme.id;
-    b.slotId = slotIdFor(pick.exercise.id, b.tier);
+    b.exerciseId = ex.id;
+    if (d.sc && schOf(d.sc)) b.schemeId = d.sc;
+    b.slotId = slotIdFor(ex.id, b.tier);
     if (s.source === 'suggested') s.source = 'swapped';
     genSets(s, b);
+    ui.sheet = null;
     save(); render();
-    toast(`Swapped to ${pick.exercise.name}`, () => restoreSnap(snap));
+    toast(`Swapped to ${ex.name}`, () => restoreSnap(snap));
   },
   swapScheme: d => openSheet({ type: 'swapScheme', blockId: d.b, reason: null }),
   reason: d => { ui.sheet.reason = ui.sheet.reason === d.v ? null : d.v; renderSheet(); },

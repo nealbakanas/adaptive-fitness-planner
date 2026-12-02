@@ -1541,12 +1541,12 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
   return { blocks: merged, notes: [...notes, ...k.notes], minutesUsed: Math.round(blocksMinutes(state, merged)), ready: readinessSummary(state, ci, t) };
 }
 
-// 1-tap reroll for a single unstarted block: picks the next best replacement at this location and tier,
-// preferring the same family, then same movement pattern, then same body region, then any compatible lift.
-// `avoidIds`: exercise IDs already tried on this block so repeated taps cycle cleanly. Returns { exercise, scheme } or null.
-export function rerollBlock(state, session, block, avoidIds = [], t = Date.now()) {
+// Targeted replacement options for a single unstarted block: ranks familiar, relevant exercises at this location
+// and tier (same category, same pattern, exercises you've actually done) so you can pick in 1 tap instead of
+// spinning into obscure lifts. Returns up to `limit` items: [{ exercise, scheme, lastAt, usual, relation }].
+export function rerollOptions(state, session, block, { limit = 8, avoidIds = [] } = {}, t = Date.now()) {
   const cur = byId(state.exercises, block?.exerciseId);
-  if (!cur) return null;
+  if (!cur) return [];
   const loc = placeOf(state, session);
   const tr = tasteFor(state, t);
   const inSession = new Set((session.blocks || []).map(b => b.exerciseId));
@@ -1556,7 +1556,6 @@ export function rerollBlock(state, session, block, avoidIds = [], t = Date.now()
   const curPat = movementPattern(state, cur);
   const curReg = bodyRegion(state, cur);
   const lean = leanOf(session);
-  const role = e => e.role ?? guessRole(e.name, e.metric, e.explosive);
   const fitTier = e => {
     if (tier === 'JUMP') return isJump(e);
     if (tier === 'COND') return isConditioning(state, e);
@@ -1570,33 +1569,54 @@ export function rerollBlock(state, session, block, avoidIds = [], t = Date.now()
     const mains = cands.filter(e => isMainLift(e) || e.explosive);
     if (mains.length) cands = mains;
   }
-  if (!cands.length) return null;
+  if (!cands.length) return [];
   const exLast = new Map();
   for (const s of state.sets) if (s.done && !s.warmup && s.loggedAt < t) exLast.set(s.exerciseId, Math.max(exLast.get(s.exerciseId) ?? 0, s.loggedAt));
+  const ever = e => exLast.has(e.id);
   const lately = e => (exLast.get(e.id) ?? 0) >= t - 182 * DAY;
+  const usualId = usualReplacement(tr, cur.id, tier, cands.map(e => e.id))?.id ?? null;
   const score = e => {
     let s = 0;
-    if (e.familyId === cur.familyId) s += 4;
+    if (e.id === usualId) s += 2.5;
+    if (e.familyId === cur.familyId) s += 3.5;
     if (curPat && movementPattern(state, e) === curPat) s += 2.5;
     const reg = bodyRegion(state, e);
     if (curReg && reg === curReg) s += 1.2;
-    if (lean && reg) s += reg === lean ? 0.8 : -0.8;
-    if (lately(e)) s += 0.6;
-    if (estimatedMax(state, e.id) != null) s += 0.4;
+    if (lean && reg) s += reg === lean ? 0.8 : -1.0;
+    if (ever(e)) s += 3.0;
+    if (lately(e)) s += 1.5;
+    if (estimatedMax(state, e.id) != null) s += 1.0;
     s += tasteOf(tr, e.id) * 0.4;
     return s;
   };
-  cands.sort((a, b) => score(b) - score(a) || a.rank - b.rank);
+  // Prefer exercises that are either familiar (done before / has max / favorite) or in the same category/pattern/region.
+  const relevant = cands.filter(e => ever(e) || estimatedMax(state, e.id) != null || e.pref === 'fav'
+    || e.familyId === cur.familyId || (curPat && movementPattern(state, e) === curPat) || (curReg && bodyRegion(state, e) === curReg));
+  const pool = relevant.length >= Math.min(limit, 4) ? relevant : cands;
+  pool.sort((a, b) => score(b) - score(a) || a.rank - b.rank);
   const curSc = byId(state.schemes, block.schemeId);
   const budget = Math.max(curSc?.minutes ?? 10, (session.minutes || 45) - blocksMinutes(state, (session.blocks || []).filter(b => b.id !== block.id), session.locationId));
-  for (const e of cands) {
+  const out = [];
+  for (const e of pool) {
+    if (out.length >= limit) break;
     const slot = slotFor(state, e, tier);
     const dose = slotDose(state, slot, tier);
     const sc = pickScheme(state, tier, e, schemeRoom(state, tier, budget, e.id), session, dose)
       || (curSc && !overRepCap(e, curSc) ? curSc : schemeOptions(state, tier).find(x => !x.manualOnly && !overRepCap(e, x)));
-    if (sc) return { exercise: e, scheme: sc };
+    if (!sc) continue;
+    const pat = movementPattern(state, e);
+    const relation = e.familyId === cur.familyId ? 'same category'
+      : (curPat && pat === curPat) ? (PATTERN_LABEL[pat] ?? pat)
+      : (curReg && bodyRegion(state, e) === curReg) ? `${curReg} body`
+      : (byId(state.families, e.familyId)?.name ?? '');
+    out.push({ exercise: e, scheme: sc, lastAt: exLast.get(e.id) ?? null, usual: e.id === usualId, relation });
   }
-  return null;
+  return out;
+}
+
+export function rerollBlock(state, session, block, avoidIds = [], t = Date.now()) {
+  const first = rerollOptions(state, session, block, { limit: 1, avoidIds }, t)[0];
+  return first ? { exercise: first.exercise, scheme: first.scheme } : null;
 }
 
 // Removes a dropped block's line from "How this was built".

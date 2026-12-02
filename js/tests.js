@@ -1146,6 +1146,11 @@ test('rerollBlock swaps one block cleanly without repeating session exercises or
   ok(!sess.blocks.some(b => b.exerciseId === first.exercise.id), 'does not duplicate an exercise already in session');
   const second = L.rerollBlock(s, sess, target, [target.exerciseId, first.exercise.id]);
   ok(second && second.exercise.id !== first.exercise.id && second.exercise.id !== target.exerciseId, 'second reroll avoids tried IDs');
+  // rerollOptions returns a bounded, familiar-first list of choices.
+  done(s, 'ex-bss', 'T2', 3, 8, 5, 95);
+  const opts = L.rerollOptions(s, sess, target, { limit: 6 });
+  ok(opts.length >= 2 && opts.length <= 6 && opts.every(o => o.exercise.id !== target.exerciseId && !sess.blocks.some(b => b.exerciseId === o.exercise.id)), 'bounded unique list');
+  ok(opts.some(o => o.exercise.id === 'ex-bss' && o.lastAt != null), 'familiar logged exercise surfaces with lastAt');
 });
 test('jumps are their own category: only with Add jumps, one block, never a T2, toward the jumps goal', () => {
   const s = seed();
