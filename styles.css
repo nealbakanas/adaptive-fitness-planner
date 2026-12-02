@@ -457,6 +457,8 @@ nav[hidden] { display: none !important; }
 /* Remove sits in the exercise's top corner, away from the set buttons. */
 section.block .bhead { position: relative; padding-right: 40px; }
 .bhead .bremove { position: absolute; top: -6px; right: -6px; min-width: 36px; min-height: 36px; padding: 0; border: none; background: none; color: var(--muted); font-size: 16px; }
+.bhead .breroll { min-width: 32px; min-height: 32px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg2); color: var(--muted); font-size: 15px; line-height: 1; }
+.bhead .breroll:active { color: var(--fg); border-color: var(--accent); }
 .dose.prog.up { color: var(--good, #4cd98b); }
 
 /* AMRAP last set */

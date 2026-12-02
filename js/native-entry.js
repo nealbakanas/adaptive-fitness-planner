@@ -8,8 +8,8 @@ import { KeepAwake } from '@capacitor-community/keep-awake';
 import { App } from '@capacitor/app';
 import { ForegroundService } from '@capawesome-team/capacitor-android-foreground-service';
 
-// Pop-out (picture-in-picture): the app's own plugin (android/…/PipPlugin.java). An app installed before it has none:
-// Capacitor.isPluginAvailable('Pip') says so.
+// Pop-out (picture-in-picture) and native file backup: the app's own plugins (android/…/PipPlugin.java, BackupPlugin.java).
 const Pip = registerPlugin('Pip');
+const Backup = registerPlugin('Backup');
 
-globalThis.AFPNative = { Capacitor, BleClient, numberToUUID, LocalNotifications, KeepAwake, App, ForegroundService, Pip };
+globalThis.AFPNative = { Capacitor, BleClient, numberToUUID, LocalNotifications, KeepAwake, App, ForegroundService, Pip, Backup };

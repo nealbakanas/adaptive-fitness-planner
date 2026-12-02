@@ -38,15 +38,19 @@ globalThis.AFPNative = {
   App: { addListener: (ev, fn) => { if (ev === 'backButton') back = fn; (appListeners[ev] ??= []).push(fn); return Promise.resolve({ remove() {} }); }, minimizeApp: rec('app.minimize'),
     getInfo: async () => ({ build: String(installed), version: `1.${installed}` }) },
   ForegroundService: { startForegroundService: rec('fg.start'), stopForegroundService: rec('fg.stop') },
-  // Pop-out: the app's own plugin. `pip` is what Android would report; pipChange is fired by hand, as Android would.
-  Capacitor: { isPluginAvailable: n => n === 'Pip' },
+  // Pop-out and native file backup: the app's own plugins.
+  Capacitor: { isPluginAvailable: n => n === 'Pip' || n === 'Backup' },
   Pip: {
     status: async () => ({ supported: true, ...pip }),
     enter: async () => { calls.push(['pip.enter']); return { ok: true }; },
     setAuto: async o => { calls.push(['pip.auto', o.on]); },
     addListener: (ev, fn) => { (appListeners[`pip.${ev}`] ??= []).push(fn); return Promise.resolve({ remove() {} }); },
   },
+  Backup: {
+    save: async o => { calls.push(['backup.save', o.name, o.text?.length ?? 0]); return backupResult; },
+  },
 };
+let backupResult = { saved: true };
 const pip = { pip: false, resumed: true };
 // The release on GitHub, as the update check sees it: build 7 published, 5 installed.
 let installed = 5;
@@ -75,6 +79,14 @@ try {
   check('first run: bring your data from the browser version', /Used it in Chrome\?/.test(text()) && !!q('[data-act=obMove]'));
   click('[data-act=obMove]');
   check('…goes to Backup and data, setup skipped', S().settings.onboarded && /Backup and data/.test(text()), text().slice(0, 200));
+  // Native Save backup to… uses Android Backup plugin; cancel does not mark it saved.
+  backupResult = { saved: false, cancelled: true };
+  click('[data-act=saveBackup]'); await tick(20);
+  check('native backup cancel does not mark lastExportAt', !S().settings.lastExportAt && calls.some(c => c[0] === 'backup.save'));
+  backupResult = { saved: true };
+  click('[data-act=saveBackup]'); await tick(20);
+  const bCall = calls.filter(c => c[0] === 'backup.save').at(-1);
+  check('native backup writes full JSON and records lastExportAt', !!S().settings.lastExportAt && /^fitness-backup-.*\.json$/.test(bCall?.[1] ?? '') && bCall?.[2] > 500, JSON.stringify(bCall));
 
   // Heart rate over the native Bluetooth plugin.
   S().settings.hrMax = 190;

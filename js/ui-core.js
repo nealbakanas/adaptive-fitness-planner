@@ -4,7 +4,7 @@ export const TABS = [['today', 'Today'], ['week', 'Week'], ['timer', 'Timer'], [
 export const INTENTS = [['auto', 'You pick'], ['heavy', 'Heavy'], ['sweat', 'Sweat'], ['easy', 'Easy']];
 export const LEANS = [['either', 'Either'], ['upper', 'Upper body'], ['lower', 'Lower body']];
 export const TIMES = [10, 15, 20, 30, 45, 60, 90];
-export const REASONS = ['Equipment busy', 'Pain / niggle', 'Preference', 'Variety', 'Time'];
+export const REASONS = ['Equipment busy', 'Preference', 'Variety', 'Time'];
 export const METRICS = [['load_reps', 'Load × reps'], ['reps', 'Reps only'], ['time', 'Time'], ['distance', 'Distance'], ['none', 'None']];
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -14,6 +14,7 @@ export const round = x => Math.round(x);
 export const opts = (list, sel) => list.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(t)}</option>`).join('');
 
 export function toast(msg, undo = null) {
+  for (const old of document.querySelectorAll('.toast')) old.remove();
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = msg;

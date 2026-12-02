@@ -149,11 +149,11 @@ test('heavy lower work yesterday: jumps and cleans wait, pull-ups do not matter'
   ok(!L.powerReadiness(s, c, get('ex-power-clean')).fresh, 'whole-body clean not fresh');
   ok(L.powerReadiness(s, c, { region: 'upper' }).fresh, 'upper explosive is fine');
 });
-test('heavy upper work yesterday: jumps stay fresh', () => {
+test('heavy upper work yesterday: jumps and cleans stay fresh', () => {
   const s = seed();
   done(s, 'ex-wpullup', 'T1', 2, 6, 1, 90);
   ok(L.powerReadiness(s, ci(), s.exercises.find(e => e.id === 'ex-broad-jump')).fresh, 'jumps fresh');
-  ok(!L.powerReadiness(s, ci(), s.exercises.find(e => e.id === 'ex-power-clean')).fresh, 'cleans use the whole body');
+  ok(L.powerReadiness(s, ci(), s.exercises.find(e => e.id === 'ex-power-clean')).fresh, 'upper work does not prevent cleans');
 });
 test('explosive T1 work does not count as heavy: jumps and cleans stay fresh the day after T1 cleans', () => {
   const s = seed();
@@ -1118,6 +1118,35 @@ test('chosen mix: the T2/T3 counts you ask for, for the half you lean toward, wi
   const tight = L.buildMix(s, { ...c, minutes: 20 }, { T1: 0, T2: 1, T3: 10 });
   ok(tight.minutesUsed <= 20 && tight.notes.some(x => /^Only/.test(x)), 'what does not fit is dropped and said so');
 });
+test('mix regenerate swaps exercises and allows two knee-dominant lifts (e.g. lunges + squats)', () => {
+  const s = seed();
+  const c = { locationId: s.locations[1].id, minutes: 60, fatigue: 2, intent: 'auto', lean: 'lower' };
+  const first = L.buildMix(s, c, { T1: 0, T2: 2, T3: 4 });
+  const ids = r => r.blocks.map(b => b.exerciseId);
+  eq(first.blocks.filter(b => b.tier === 'T2').length, 2, '2 T2s');
+  eq(first.blocks.filter(b => b.tier === 'T3').length, 4, '4 T3s');
+  const fams = [...new Set(first.blocks.map(b => s.exercises.find(e => e.id === b.exerciseId)?.familyId).filter(Boolean))];
+  const next = L.buildMix(s, { ...c, variant: 1 }, { T1: 0, T2: 2, T3: 4 }, Date.now(), { avoidExercises: ids(first), avoidFamilies: fams });
+  const overlap = ids(next).filter(id => ids(first).includes(id));
+  ok(overlap.length < ids(first).length && ids(next).join() !== ids(first).join(), `regenerate swaps picks: ${ids(next)}`);
+  // Two knee-dominant lifts (e.g., squat variation + lunge) can coexist in a lower mix when hinge/cleans are avoided.
+  const avoidFams = s.families.filter(f => /hinge|hamstring|clean/i.test(f.name)).map(f => f.id);
+  const twoKnee = L.buildMix(s, c, { T1: 0, T2: 2, T3: 2 }, Date.now(), { avoidFamilies: avoidFams });
+  const kneeT2s = twoKnee.blocks.filter(b => b.tier === 'T2' && L.movementPattern(s, s.exercises.find(e => e.id === b.exerciseId)) === 'knee');
+  eq(kneeT2s.length, 2, `two knee T2s allowed: ${twoKnee.blocks.filter(b => b.tier === 'T2').map(b => b.exerciseId)}`);
+});
+test('rerollBlock swaps one block cleanly without repeating session exercises or tried IDs', () => {
+  const s = seed();
+  const c = ci({ minutes: 60, fatigue: 2, lean: 'lower' });
+  const built = L.buildMix(s, c, { T1: 0, T2: 2, T3: 4 });
+  const sess = { ...c, blocks: built.blocks };
+  const target = sess.blocks.find(b => b.tier === 'T2');
+  const first = L.rerollBlock(s, sess, target, [target.exerciseId]);
+  ok(first && first.exercise.id !== target.exerciseId, 'reroll picks a different exercise');
+  ok(!sess.blocks.some(b => b.exerciseId === first.exercise.id), 'does not duplicate an exercise already in session');
+  const second = L.rerollBlock(s, sess, target, [target.exerciseId, first.exercise.id]);
+  ok(second && second.exercise.id !== first.exercise.id && second.exercise.id !== target.exerciseId, 'second reroll avoids tried IDs');
+});
 test('jumps are their own category: only with Add jumps, one block, never a T2, toward the jumps goal', () => {
   const s = seed();
   const ex = b => s.exercises.find(e => e.id === b.exerciseId);
@@ -1553,38 +1582,33 @@ const tasteState = (events = [], extra = {}) => {
     id: `tb${i}`, tier: ev.tier ?? 'T3', exerciseId: ev.to ?? ev.from, schemeId: 's-t3-3x15', swaps: [{ type: ev.type ?? 'exercise', from: ev.from, to: ev.to, reason: ev.reason, at: Date.now() - (ev.daysAgo ?? 3) * DAY }] })), ...extra });
   return s;
 };
-test('taste: each signal is worth what the spec says, and fades with a 6-week half-life', () => {
+test('taste: each signal is a gentle nudge, and fades with a 6-week half-life', () => {
   const sc = (events, id) => T.tasteOf(T.taste(tasteState(events)), id);
-  const near = (a, b) => Math.abs(a - b) < 0.1;
-  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-leg-ext'), 1.5), 'swapped to');
-  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-calf-raise'), -1.5), 'swapped away');
-  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0, reason: 'Preference' }], 'ex-calf-raise'), -1.5), 'Preference counts');
-  ok(near(sc([{ type: 'add', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-leg-ext'), 1), 'added by hand');
-  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0, reason: 'Pain / niggle' }], 'ex-calf-raise'), -2), 'pain');
+  const near = (a, b) => Math.abs(a - b) < 0.08;
+  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-leg-ext'), 0.75), 'swapped to');
+  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-calf-raise'), -0.5), 'swapped away');
+  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0, reason: 'Preference' }], 'ex-calf-raise'), -0.5), 'Preference counts');
+  ok(near(sc([{ type: 'add', to: 'ex-leg-ext', daysAgo: 0 }], 'ex-leg-ext'), 0.5), 'added by hand');
   eq(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', reason: 'Equipment busy' }], 'ex-calf-raise'), 0, 'equipment busy is not taste');
   eq(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', reason: 'Time' }], 'ex-leg-ext'), 0, 'neither is time');
-  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 42 }], 'ex-leg-ext'), 0.75), 'half after six weeks');
-  eq(sc(Array(6).fill({ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }), 'ex-leg-ext'), 3, 'clamped to +3');
-  eq(sc(Array(6).fill({ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }), 'ex-calf-raise'), -3, 'and -3');
-  // Removed after being suggested: -1; one you added yourself says nothing; kept and fully logged: +0.5.
+  ok(near(sc([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 42 }], 'ex-leg-ext'), 0.375), 'half after six weeks');
+  eq(sc(Array(6).fill({ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }), 'ex-leg-ext'), 2, 'clamped to +2');
+  eq(sc(Array(6).fill({ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }), 'ex-calf-raise'), -2, 'and -2');
+  // Removed after being suggested: -0.5; one you added yourself says nothing; kept and fully logged: +0.25.
   const r = tasteState([], { removed: [{ exerciseId: 'ex-db-curl', tier: 'T3', at: Date.now(), wasSuggested: true }, { exerciseId: 'ex-leg-ext', tier: 'T3', at: Date.now(), wasSuggested: false }] });
-  ok(near(T.tasteOf(T.taste(r), 'ex-db-curl'), -1) && T.tasteOf(T.taste(r), 'ex-leg-ext') === 0, 'removed');
+  ok(near(T.tasteOf(T.taste(r), 'ex-db-curl'), -0.5) && T.tasteOf(T.taste(r), 'ex-leg-ext') === 0, 'removed');
   const k = tasteState([], { source: 'suggested', blocks: [{ id: 'kb', tier: 'T3', exerciseId: 'ex-db-curl', swaps: [] }, { id: 'kb2', tier: 'T3', exerciseId: 'ex-leg-ext', swaps: [] }] });
   k.sets.push({ id: 'k1', sessionId: 'ts', blockId: 'kb', exerciseId: 'ex-db-curl', done: true }, { id: 'k2', sessionId: 'ts', blockId: 'kb2', exerciseId: 'ex-leg-ext', done: true }, { id: 'k3', sessionId: 'ts', blockId: 'kb2', exerciseId: 'ex-leg-ext', done: false });
-  ok(T.tasteOf(T.taste(k), 'ex-db-curl') > 0.4 && T.tasteOf(T.taste(k), 'ex-leg-ext') === 0, 'suggested and kept needs every set logged');
+  ok(T.tasteOf(T.taste(k), 'ex-db-curl') > 0.2 && T.tasteOf(T.taste(k), 'ex-leg-ext') === 0, 'suggested and kept needs every set logged');
 });
-test('taste: favorites, Never suggest, pain, the cool-off, Forget, and the switch', () => {
+test('taste: favorites, Never suggest, Forget, and the switch (casual swaps never silently ban)', () => {
   const s = tasteState([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }, { from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 0 }]);
   let tr = T.taste(s);
-  ok(T.isExcluded(tr, 'ex-calf-raise') && !T.isExcluded(tr, 'ex-leg-ext'), 'two swaps away reach the cool-off');
-  ok(!T.isExcluded(T.taste(s, Date.now() + 40 * DAY), 'ex-calf-raise'), 'and it fades');
+  ok(!T.isExcluded(tr, 'ex-calf-raise') && !T.isExcluded(tr, 'ex-leg-ext'), 'casual swaps never exclude');
   s.exercises.find(e => e.id === 'ex-leg-ext').pref = 'never';
   s.exercises.find(e => e.id === 'ex-calf-raise').pref = 'fav';
   tr = T.taste(s);
-  ok(T.isExcluded(tr, 'ex-leg-ext') && !T.isExcluded(tr, 'ex-calf-raise') && T.tasteOf(tr, 'ex-calf-raise') >= -1, 'Never suggest, and a favorite is held up');
-  const pain = T.taste(tasteState([{ from: 'ex-nordic', to: 'ex-ghr', reason: 'Pain / niggle', daysAgo: 1 }]));
-  ok(T.isExcluded(pain, 'ex-nordic') && T.isExcluded(T.taste(tasteState([{ from: 'ex-nordic', to: 'ex-ghr', reason: 'Pain / niggle', daysAgo: 1 }]), Date.now()), 'ex-nordic'), 'pain skips it');
-  ok(pain.skipUntil.get('ex-nordic') > Date.now() + 12 * DAY, 'for about two weeks');
+  ok(T.isExcluded(tr, 'ex-leg-ext') && !T.isExcluded(tr, 'ex-calf-raise') && T.tasteOf(tr, 'ex-calf-raise') >= 0.5, 'Never suggest excludes; favorite boosts');
   const f = tasteState([{ from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 5 }, { from: 'ex-calf-raise', to: 'ex-leg-ext', daysAgo: 5 }]);
   f.settings.tasteSince = Date.now() - DAY;
   eq(T.taste(f).score.size, 0, 'Forget: earlier events are ignored, history stays');

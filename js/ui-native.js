@@ -11,6 +11,7 @@ import { esc, safeHref, toast } from './ui-core.js';
 export const NATIVE = !!globalThis.Capacitor?.isNativePlatform?.();
 export const Nat = () => globalThis.AFPNative ?? null;
 export const Pip = () => (Nat()?.Pip && Nat().Capacitor?.isPluginAvailable?.('Pip') ? Nat().Pip : null);
+export const NativeBackup = () => (Nat()?.Capacitor?.isPluginAvailable?.('Backup') ? (Nat()?.Backup ?? globalThis.Capacitor?.Plugins?.Backup ?? null) : null);
 export const UPDATE_KEY = `${globalThis.AFP_STORAGE_KEY ?? 'afp.v1'}.appUpdate`;
 
 const RELEASE_API = 'https://api.github.com/repos/nealbakanas/adaptive-fitness-planner/releases/tags/android';

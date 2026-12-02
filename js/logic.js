@@ -625,8 +625,10 @@ export function recentHeavyRegions(state, t = Date.now(), excludeBlockId = null)
   return out;
 }
 
-// Whole-body work conflicts with any heavy work; lower/upper only conflict with the same region.
-export const regionConflict = (region, heavy) => heavy.size > 0 && (region === 'full' || heavy.has('full') || heavy.has(region));
+// Heavy lower or whole-body work conflicts with whole-body/power lifts (cleans); heavy upper work doesn't.
+// Upper/lower lifts conflict with heavy work in the same region or whole-body work.
+export const regionConflict = (region, heavy) => heavy.size > 0
+  && (heavy.has('full') || (region === 'full' ? heavy.has('lower') : heavy.has(region)));
 
 // Explosive work is power work unless there was heavy work in the same region since yesterday; then it's technique work.
 // A low-energy day (1-2) also makes it technique when Settings → Power work on low-energy days is off.
@@ -785,13 +787,15 @@ const blockRank = (state, b) => {
   return tierOf(b.tier).explosiveRank ?? 2;
 };
 
-// Regenerate (ci.variant): a family-wide accessory goal rotates through the family's closest accessories, so a workout made
-// of open goals still changes. Goals that name an exercise, and T1/T2 lifts, stay as they are.
-function variedAccessory(state, ci, c) {
-  if (!ci.variant || c.slot.exerciseId) return c.exercise;
+// Regenerate (ci.variant): a family-wide accessory goal rotates through the family's accessories, so a workout made
+// of open goals still changes. Goals that name an exercise stay as they are.
+function variedAccessory(state, ci, c, avoidEx = null) {
+  if ((!ci.variant && !avoidEx?.size) || c.slot.exerciseId) return c.exercise;
   // An area's exercise is already an accessory (areaExercise); a counted goal keeps its own pick first.
-  const opts = (c.area ? accessoryOptions(state, ci, c.exercise) : [c.exercise, ...accessoryOptions(state, ci, c.exercise).filter(e => e !== c.exercise)]).slice(0, 3);
-  return opts[ci.variant % opts.length] ?? c.exercise;
+  const all = c.area ? accessoryOptions(state, ci, c.exercise) : [c.exercise, ...accessoryOptions(state, ci, c.exercise).filter(e => e !== c.exercise)];
+  const fresh = avoidEx?.size ? all.filter(e => !avoidEx.has(e.id)) : [];
+  const opts = fresh.length ? fresh : all;
+  return opts[(ci.variant || 0) % Math.max(1, opts.length)] ?? c.exercise;
 }
 // A family's accessories you can do here, closest to `ex` first (ex itself when it is one): never a main lift (your T1/T2 goals'
 // lifts), nothing explosive or on a dip belt, only exercises whose role is accessory.
@@ -831,9 +835,10 @@ const hold = (c, code, note) => { c.hold = code; c.note = note; };
 // Categories you skip today (`ci.skip`: family ids, e.g. a sore hip) are left out like families already in the workout.
 const skipping = (ci, opts) => (ci?.skip?.length ? { ...opts, excludeFamilies: [...(opts.excludeFamilies || []), ...ci.skip] } : opts);
 export const buildSuggestion = (state, ci, t = Date.now(), opts = {}) => withTaste(state, t, ci, () => buildSuggestionIn(state, ci, t, skipping(ci, opts)));
-function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, sessionBlocks = [] } = {}) {
+function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, sessionBlocks = [], avoidExercises = [], avoidFamilies = [] } = {}) {
   const scored = scoreSlots(state, ci, t);
   const sore = jumpPain(state, t);
+  const avoidEx = new Set(avoidExercises), avoidFam = new Set(avoidFamilies);
   // Jumps are only in when you ask for them, and then whatever the scores say: they don't set the bar for other goals.
   // Areas don't set it either: they only fill the time the counted goals leave.
   const top = Math.max(0, ...scored.filter(c => !requestOf(c.slot.tier) && !c.area).map(c => c.score));
@@ -854,12 +859,11 @@ function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, se
     budget -= schemeTime(state, tier, e.id, sc) + overhead(state, tier, e.id);
   }
   for (const tier of BUILD_ORDER) {
-    // Regenerate (ci.variant) takes the tier's open goals in turn: the top three that could go in today rotate, so
-    // power cleans one time and snatches the next.
+    // Regenerate (ci.variant) rotates open goals across the tier; avoidExercises / avoidFamilies skips what was just shown.
     let cands = scored.filter(x => x.slot.tier === tier);
     if (tier === 'T3') complementAreas(state, cands, blocks);
-    if (ci.variant) {
-      const ready = cands.filter(x => !x.waits).slice(0, 3);
+    if (ci.variant && !avoidEx.size && !avoidFam.size) {
+      const ready = cands.filter(x => !x.waits);
       const k = ci.variant % Math.max(1, ready.length);
       const turn = [...ready.slice(k), ...ready.slice(0, k)];
       cands = [...turn, ...cands.filter(x => !turn.includes(x))];
@@ -868,6 +872,8 @@ function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, se
       // Jumps only come in when you turn them on at check-in; then the goal's jumps go in whatever the scores say.
       if (requestOf(tier) && !ci[requestOf(tier)]) { hold(c, requestOf(tier), TIER[tier].off); continue; }
       if (tier === 'JUMP' && sore.length) { hold(c, 'pain', painNote(sore)); continue; }
+      // Pressing Regenerate skips what was just shown so you can pass on a lift/family today.
+      if (!requestOf(tier) && (avoidFam.has(c.slot.familyId) || avoidEx.has(c.exercise.id))) { hold(c, 'others', 'skipped on regenerate'); continue; }
       // Leaning one way: the other half's strength goals (T1/T2) wait, unless the week runs out before they could be done.
       const lean = leanOf(ci), half = lean && isStrength(tier) && bodyRegion(state, c.exercise);
       if (half && half !== lean && c.remaining < c.daysLeft) { hold(c, 'lean', `leaning ${lean}: ${half}-body strength work waits (${c.daysLeft} days left)`); continue; }
@@ -880,7 +886,7 @@ function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, se
       // A tier the chosen intent pushes down must be nearly as urgent as the top pick, otherwise
       // tier order would still fill the session with it (sweat day, 5x5 squats).
       if (!requestOf(tier) && !c.area && INTENT[ci.intent || 'auto'][tier] < 1 && c.score < 0.6 * top) { hold(c, 'others', `${ci.intent} intent favors other work`); continue; }
-      const exercise = tier === 'T3' ? variedAccessory(state, ci, c) : c.exercise;
+      const exercise = tier === 'T3' ? variedAccessory(state, ci, c, avoidEx) : c.exercise;
       const sc = pickScheme(state, tier, exercise, schemeRoom(state, tier, budget, exercise.id), ci, slotDose(state, c.slot));
       if (!sc) { hold(c, 'time', 'no scheme fits remaining time'); continue; }
       blocks.push({ id: uid(), tier, slotId: c.slot.id, exerciseId: exercise.id, schemeId: sc.id, swaps: [] });
@@ -898,7 +904,7 @@ function buildSuggestionIn(state, ci, t, { excludeFamilies = [], fill = true, se
   // Extras you asked for still go in when the goals use all the time (jumps take none).
   const wanted = wantedExtras(ci, [...sessionBlocks, ...blocks]).length > 0;
   if (fill && (ci.minutes - goalMinutes >= 5 || wanted)) {
-    const f = fillTime(state, ci, t, blocks, ci.minutes - goalMinutes, [...famUsed], sessionBlocks);
+    const f = fillTime(state, ci, t, blocks, ci.minutes - goalMinutes, [...famUsed], sessionBlocks, { avoidExercises, avoidFamilies });
     blocks.push(...f.blocks);
     notes = f.notes;
     sortBlocks(state, blocks);
@@ -1191,10 +1197,13 @@ export function bodyRegion(state, e) {
 
 // Picks from the whole library at the location, spending `minutes`. Collects blocks and notes.
 // `taken`: exercises already in the workout (goal picks, the session so far), never picked again.
-function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken = []) {
+// `avoidExercises` / `avoidFamilies`: shown on the previous Regenerate take; strongly deprioritized so fresh picks surface.
+function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken = [], { avoidExercises = [], avoidFamilies = [] } = {}) {
   const loc = placeOf(state, ci);
   const famUsed = new Set(excludeFamilies);
-  const variant = ci.variant || 0; // Regenerate bumps this to rotate equal picks
+  const avoidEx = new Set(avoidExercises);
+  const avoidFam = new Set(avoidFamilies);
+  const variant = ci.variant || 0; // Regenerate bumps this to rotate picks
   const pattern = e => movementPattern(state, e);
   // What you do shapes the picks (js/taste.js): tie-breaks follow it, and what you never want stays out. A goal that names
   // an exercise, and your heavy goals' lifts, are never changed by it.
@@ -1217,12 +1226,11 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
   // A T1/T2 goal's own lift is a main lift, not accessory filler (as in suggestPair).
   const goalLift = sl => sl.exerciseId ?? byId(state.families, sl.familyId)?.defaultExerciseId;
   const mainLifts = new Set(state.slots.filter(sl => isStrength(sl.tier)).map(goalLift));
-  // Heavy-goal lifts: support work picks a different lift for the pattern when there is one, so it complements them.
+  // Heavy-goal lifts: support work prefers a different lift for the pattern when there is one, so it complements them.
   const t1Lifts = new Set(state.slots.filter(sl => sl.tier === 'T1').map(goalLift));
-  // Families with a heavy or moderate goal hold the main lifts (squats before leg extensions, chin-ups before curls).
+  // Families with a heavy or moderate goal get a soft preference for T2 work, without blocking other main-lift families.
   const goalFamilies = new Set(state.slots.filter(sl => isStrength(sl.tier)).map(sl => sl.familyId));
-  // Your chosen lifts stay the core of the work: heavy (T1) work only uses your T1 goals' lifts, the one each goal would
-  // use here, when you have T1 goals; support (T2) work tries your T2 goals' lifts first. Swap still offers the rest.
+  // Your chosen lifts stay the core of heavy work; T2 work softly prefers your T2 goals' lifts and goal families.
   const hasT1Goals = state.slots.some(sl => sl.tier === 'T1');
   const t1Core = new Set(state.slots.filter(sl => sl.tier === 'T1').map(sl => pickExercise(state, sl.familyId, loc, 'T1', sl.exerciseId)?.id).filter(Boolean));
   const t2Chosen = new Set(state.slots.filter(sl => sl.tier === 'T2').map(goalLift));
@@ -1240,14 +1248,15 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
     && !famPatterns.get(e.familyId).has(pattern(e)) && !k.blocks.some(b => b.exerciseId === e.id);
   const k = {
     blocks: [], notes: [], budget: minutes, lately, isDefault, turn: 0, t,
-    // Patterns that already have a strength lift (T1/T2, not jumps or cleans), so the next lift goes somewhere else.
+    // Patterns that already have a strength lift (T1/T2, not jumps or cleans): softly preferred to balance, not a hard wall.
     present: new Set(present.map(id => pattern(byId(state.exercises, id)))),
     count: tier => k.blocks.filter(b => b.tier === tier).length,
     add(e, tier, why, dose = null) {
-      // Something you keep swapping away from goes in as what you swap it for (not for heavy work with named T1 lifts).
+      // Something you keep swapping away from goes in as what you swap it for (not for heavy work with named T1 lifts,
+      // and not when the usual replacement is being avoided on Regenerate).
       if (!(tier === 'T1' && hasT1Goals) && !named.has(e.id)) {
         const same = x => x.id !== e.id && !x.archived && isAvailable(x, loc) && !famUsed.has(x.familyId) && !isExcluded(tr, x.id)
-          && !k.blocks.some(b => b.exerciseId === x.id) && !takenIds.has(x.id)
+          && !avoidEx.has(x.id) && !k.blocks.some(b => b.exerciseId === x.id) && !takenIds.has(x.id)
           && (tier === 'T3' ? !x.explosive && !(x.equipment || []).some(q => q === 'rack' || q === 'dip-belt' || q === 'barbell')
             : isStrength(tier) ? x.metric === 'load_reps' && (isMainLift(x) || x.explosive) : !!x.explosive);
         const usual = usualReplacement(tr, e.id, tier, state.exercises.filter(same).map(x => x.id));
@@ -1274,43 +1283,62 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
         && (!famUsed.has(e.familyId) || e.familyId === sameFamily) && !k.blocks.some(b => b.exerciseId === e.id)
         && (region === 'any' || e.region === region || e.region === 'full')
         && (load == null || (e.metric === 'load_reps') === load))
-        .sort((a, b) => anyGoalFamilies.has(b.familyId) - anyGoalFamilies.has(a.familyId) || tv(b) - tv(a) || (b.region === region) - (a.region === region)
-          || lately(b) - lately(a) || isDefault(b) - isDefault(a) || a.rank - b.rank);
+        .sort((a, b) => (avoidEx.has(a.id) - avoidEx.has(b.id)) || anyGoalFamilies.has(b.familyId) - anyGoalFamilies.has(a.familyId)
+          || tv(b) - tv(a) || (b.region === region) - (a.region === region) || lately(b) - lately(a) || isDefault(b) - isDefault(a) || a.rank - b.rank);
     },
-    // A loaded lift for a movement pattern. T1: one of your T1 goals' lifts when you have T1 goals, else one with a max
-    // (T1 insists when any has one; `needMax` always). T2: your T2 goals' lifts first, and not a T1 goal's own lift when
-    // another fits. Then lifts from goal families, ones you do, with a max, the family's usual one.
-    main(p, tier, needMax = false) {
-      let c = state.exercises.filter(e => usable(e) && !e.explosive && e.metric === 'load_reps' && isMainLift(e) && pattern(e) === p && !blocked(e));
-      if (tier === 'T1' && hasT1Goals) c = c.filter(e => t1Core.has(e.id));
-      else if (needMax || (tier === 'T1' && c.some(e => estimatedMax(state, e.id) != null))) c = c.filter(e => estimatedMax(state, e.id) != null);
-      // Moderate work stays in the families you set T1/T2 goals for: a family you only train as pump work (upper back:
-      // chest-supported rows) is T3, so when none of your lifts for a pattern fits here, the time goes to accessories.
-      if (tier === 'T2' && goalFamilies.size) c = c.filter(e => goalFamilies.has(e.familyId));
-      const t1Goal = e => tier === 'T2' && t1Lifts.has(e.id);
-      const chosen = e => tier === 'T2' && t2Chosen.has(e.id);
-      const lead = (a, b) => t1Goal(a) - t1Goal(b) || chosen(b) - chosen(a) || goalFamilies.has(b.familyId) - goalFamilies.has(a.familyId);
-      // Your taste comes right after what you chose, but not for heavy work when you've named your T1 lifts.
-      const liked = tier === 'T1' && hasT1Goals ? () => 0 : e => tv(e);
-      c.sort((a, b) => lead(a, b) || liked(b) - liked(a) || lately(b) - lately(a)
-        || (estimatedMax(state, b.id) != null) - (estimatedMax(state, a.id) != null) || isDefault(b) - isDefault(a) || a.rank - b.rank);
-      // Regenerate: rotate among the lifts that rank equally on what you chose and like about equally, so the goals' lifts stay the core.
-      const tied = c.filter(x => lead(x, c[0]) === 0 && Math.abs(liked(x) - liked(c[0])) < 0.5);
-      return c.length ? tied[variant % Math.min(tied.length, 3)] : null;
-    },
-    // A lift from the patterns given that don't have a strength lift in the workout yet, trained heavy least recently.
-    // For a T1 lift, "heavy" means T1: T2 work in a pattern doesn't make it look recently trained.
-    strength(patterns, why, tier = 'T2', { needMax = false } = {}) {
-      const t1Ago = p => (tier === 'T1' ? patLastT1.get(p) ?? 0 : 0);
-      const order = patterns.filter(p => !k.present.has(p))
-        .sort((a, b) => t1Ago(a) - t1Ago(b) || (patLast.get(a) ?? 0) - (patLast.get(b) ?? 0));
-      for (const p of order) {
-        const e = k.main(p, tier, needMax);
-        if (e && k.add(e, tier, `${PATTERN_LABEL[p]}, ${why}`)) return true;
+    // Soft-scored loaded lift across the given patterns. Only true hard filters apply (available, main lift, not already
+    // in the workout, not excluded/skipped, and T1 max/core checks). Pattern balance, unused family, goal affinity,
+    // recency and Regenerate avoidance are soft weights — so lunges + high box squats or non-goal T2s work freely.
+    // `allowRepeatPattern`: true in buildMix and on Regenerate; false in automatic fillTime so T2 overflow doesn't starve T3s.
+    strength(patterns, why, tier = 'T2', { needMax = false, allowRepeatPattern = false } = {}) {
+      if (!patterns.length) return false;
+      const repeatOk = allowRepeatPattern || avoidEx.size > 0 || avoidFam.size > 0;
+      const openPatterns = repeatOk ? patterns : patterns.filter(p => !k.present.has(p));
+      if (!openPatterns.length) return false;
+      const patSet = new Set(openPatterns);
+      let c = state.exercises.filter(e => spare(e) && !e.explosive && e.metric === 'load_reps' && isMainLift(e) && patSet.has(pattern(e)) && !blocked(e));
+      if (tier === 'T1' && hasT1Goals) {
+        const core = c.filter(e => t1Core.has(e.id));
+        if (core.length && (!avoidEx.size || core.some(e => !avoidEx.has(e.id)))) c = core;
+        else if (!avoidEx.size) return false; // normal build: no T1 lift for this half
       }
-      return false;
+      if (needMax || (tier === 'T1' && c.some(e => estimatedMax(state, e.id) != null))) {
+        c = c.filter(e => estimatedMax(state, e.id) != null);
+      }
+      // On automatic fills (not Mix/Regenerate), don't pull a T3-only family (e.g. upper back pump) into a T2 slot.
+      if (tier === 'T2' && !repeatOk && goalFamilies.size) c = c.filter(e => goalFamilies.has(e.familyId));
+      if (!c.length) return false;
+      // Staleness rank per pattern (least recently trained gets highest bonus).
+      const t1Ago = p => (tier === 'T1' ? patLastT1.get(p) ?? 0 : 0);
+      const patOrder = [...patSet].sort((a, b) => t1Ago(a) - t1Ago(b) || (patLast.get(a) ?? 0) - (patLast.get(b) ?? 0));
+      const patBonus = p => (patOrder.length > 1 ? 2.5 * (1 - patOrder.indexOf(p) / (patOrder.length - 1)) : 0);
+      const score = e => {
+        const p = pattern(e);
+        let s = patBonus(p);
+        if (!k.present.has(p)) s += 3;
+        if (!famUsed.has(e.familyId)) s += 2;
+        if (tier === 'T1' && t1Core.has(e.id)) s += 3;
+        if (tier === 'T2') {
+          if (t2Chosen.has(e.id)) s += 1.5;
+          if (goalFamilies.has(e.familyId)) s += 1.2;
+          if (t1Lifts.has(e.id)) s -= 2.2;
+        }
+        if (lately(e)) s += 0.5;
+        if (estimatedMax(state, e.id) != null) s += 0.4;
+        if (isDefault(e)) s += 0.3;
+        if (!(tier === 'T1' && hasT1Goals)) s += tv(e) * 0.35;
+        if (avoidEx.has(e.id)) s -= 14;
+        if (avoidFam.has(e.familyId)) s -= 8;
+        return s;
+      };
+      const scored = c.map(e => ({ e, s: score(e) })).sort((a, b) => b.s - a.s || a.e.rank - b.e.rank);
+      // Stateless variant rotation (e.g. tomorrowRegen or variant tests): rotate across top candidates.
+      const pick = variant && !avoidEx.size && !avoidFam.size
+        ? scored[(variant + k.blocks.length) % Math.min(scored.length, 6)].e
+        : scored[0].e;
+      return k.add(pick, tier, `${PATTERN_LABEL[pattern(pick)] ?? pattern(pick)}, ${why}`);
     },
-    // No rack setups or weighted pull-ups and dips (dip belt: those are main lifts); the ones you do but haven't done for longest first.
+    // No rack setups or weighted pull-ups and dips (dip belt: those are main lifts); soft-scored with Regenerate avoidance.
     // `level`: 0 a family not used yet, 1 a different movement in a family this workout added, 2 anything not in the workout.
     accessory(p, level = 0) {
       const fits = [usable, reusable, spare][level];
@@ -1320,10 +1348,17 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
         && !(x.equipment || []).some(q => q === 'rack' || q === 'dip-belt' || (q === 'barbell' && role(x) !== 'accessory')));
       const of = q => base.filter(x => pattern(x) === q);
       const c = p === 'back' ? (of('hinge').some(x => LOWER_BACK.test(x.name)) ? of('hinge').filter(x => LOWER_BACK.test(x.name)) : of('hinge')) : of(p);
-      c.sort((a, b) => tv(b) - tv(a) || lately(b) - lately(a) || (exLast.get(a.id) ?? 0) - (exLast.get(b.id) ?? 0) || a.rank - b.rank);
-      // Regenerate: one of the top three, among those you like about as much as the best.
-      const pool = c.filter(x => tv(x) >= tv(c[0]) - 1);
-      return c.length ? pool[(variant * 2 + k.blocks.length) % (variant ? Math.min(pool.length, 3) : 1)] : null;
+      if (!c.length) return null;
+      const staleness = x => {
+        const at = exLast.get(x.id);
+        return at == null ? 0.4 : Math.min(1.2, Math.max(0, (t - at) / (28 * DAY)) * 1.2);
+      };
+      const score = x => staleness(x) + (lately(x) ? 1.0 : 0) + tv(x) * 0.4 - (avoidEx.has(x.id) ? 14 : 0) - (avoidFam.has(x.familyId) ? 8 : 0);
+      const scored = c.map(x => ({ x, s: score(x) })).sort((a, b) => b.s - a.s || a.x.rank - b.x.rank);
+      if (variant && !avoidEx.size && !avoidFam.size) {
+        return scored[(variant * 2 + k.blocks.length) % Math.min(scored.length, 6)].x;
+      }
+      return scored[0].x;
     },
     // Go round the rotation until the time is used (or nothing else fits), at each of `levels` in turn (see accessory).
     // `limit` caps how many this call adds; returns how many it added.
@@ -1391,8 +1426,8 @@ function explosiveLower(state, ci, t, k) {
 
 // `sessionBlocks`: the workout so far, when this adds accessories for extra time (+ Time), so none is picked twice.
 export const buildFocus = (state, ci, what, t = Date.now(), opts = {}) => withTaste(state, t, ci, () => buildFocusIn(state, ci, what, t, skipping(ci, opts)));
-function buildFocusIn(state, ci, { region, explosive = false, accessoriesOnly = false }, t, { excludeFamilies = [], sessionBlocks = [] } = {}) {
-  const k = libraryKit(state, ci, t, ci.minutes, excludeFamilies, [], sessionBlocks.map(b => b.exerciseId));
+function buildFocusIn(state, ci, { region, explosive = false, accessoriesOnly = false }, t, { excludeFamilies = [], sessionBlocks = [], avoidExercises = [], avoidFamilies = [] } = {}) {
+  const k = libraryKit(state, ci, t, ci.minutes, excludeFamilies, [], sessionBlocks.map(b => b.exerciseId), { avoidExercises, avoidFamilies });
   const tired = energy(ci) <= 2.5;
   const easy = ci.intent === 'easy';
   addRequested(state, ci, k, sessionBlocks);
@@ -1435,11 +1470,12 @@ function buildFocusIn(state, ci, { region, explosive = false, accessoriesOnly = 
 }
 
 // A workout with the counts you ask for: `mix` = { T1, T2, T3 } blocks. Open goals fill each tier first (for the half you
-// lean toward), then the library does, with the same rules as the other builders. The counts are what you asked for, so
-// nothing tops up beyond them; only a T3 that doesn't fit the time is dropped.
+// lean toward), then the library does, with soft scoring so Regenerate and combinations like lunges + squats work freely.
+// The counts are what you asked for, so nothing tops up beyond them; only a T3 that doesn't fit the time is dropped.
 export const buildMix = (state, ci, asked, t = Date.now(), opts = {}) => withTaste(state, t, ci, () => buildMixIn(state, ci, asked, t, skipping(ci, opts)));
-function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks = [] } = {}) {
+function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks = [], avoidExercises = [], avoidFamilies = [] } = {}) {
   const lean = leanOf(ci);
+  const avoidEx = new Set(avoidExercises), avoidFam = new Set(avoidFamilies);
   // Regenerating a mix you've started: blocks you've logged count toward it.
   const mix = Object.fromEntries(['T1', 'T2', 'T3'].map(tier => [tier, Math.max(0, (asked[tier] || 0) - sessionBlocks.filter(b => b.tier === tier).length)]));
   const scored = scoreSlots(state, ci, t);
@@ -1449,15 +1485,25 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
   const other = lean && (lean === 'upper' ? 'lower' : 'upper');
   for (const tier of ['T1', 'T2', 'T3']) {
     let n = 0;
-    for (const c of scored.filter(x => x.slot.tier === tier)) {
+    let cands = scored.filter(x => x.slot.tier === tier);
+    if (ci.variant && !avoidEx.size && !avoidFam.size) {
+      const ready = cands.filter(x => !x.waits);
+      const rot = ci.variant % Math.max(1, ready.length);
+      const turn = [...ready.slice(rot), ...ready.slice(0, rot)];
+      cands = [...turn, ...cands.filter(x => !turn.includes(x))];
+    }
+    for (const c of cands) {
       if (n >= (mix[tier] || 0)) break;
       if (c.waits || famUsed.has(c.slot.familyId) || (other && bodyRegion(state, c.exercise) === other)) continue;
-      const sc = pickScheme(state, tier, c.exercise, schemeRoom(state, tier, budget, c.exercise.id), ci, slotDose(state, c.slot));
+      if (avoidFam.has(c.slot.familyId) || avoidEx.has(c.exercise.id)) continue;
+      const exercise = tier === 'T3' ? variedAccessory(state, ci, c, avoidEx) : c.exercise;
+      if (avoidEx.has(exercise.id)) continue;
+      const sc = pickScheme(state, tier, exercise, schemeRoom(state, tier, budget, exercise.id), ci, slotDose(state, c.slot));
       if (!sc) continue;
-      blocks.push({ id: uid(), tier, slotId: c.slot.id, exerciseId: c.exercise.id, schemeId: sc.id, swaps: [] });
+      blocks.push({ id: uid(), tier, slotId: c.slot.id, exerciseId: exercise.id, schemeId: sc.id, swaps: [] });
       famUsed.add(c.slot.familyId);
-      budget -= pickCost(state, tier, c.exercise, sc, tier === 'T3' && n % 2 === 1);
-      notes.push(`${tier} ${c.exercise.name}: open goal`);
+      budget -= pickCost(state, tier, exercise, sc, tier === 'T3' && n % 2 === 1);
+      notes.push(`${tier} ${exercise.name}: open goal`);
       n++;
     }
   }
@@ -1465,13 +1511,13 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
   pairT3s(state, blocks);
   const strengthBlock = b => isStrength(b.tier) && !byId(state.exercises, b.exerciseId)?.explosive;
   const all = [...sessionBlocks, ...blocks];
-  const k = libraryKit(state, ci, t, ci.minutes - blocksMinutes(state, blocks), [...famUsed], all.filter(strengthBlock).map(b => b.exerciseId), all.map(b => b.exerciseId));
+  const k = libraryKit(state, ci, t, ci.minutes - blocksMinutes(state, blocks), [...famUsed], all.filter(strengthBlock).map(b => b.exerciseId), all.map(b => b.exerciseId), { avoidExercises, avoidFamilies });
   const have = tier => blocks.filter(b => b.tier === tier).length;
   addRequested(state, ci, k, sessionBlocks);
   const halves = ownHalves(state, t, lean ? [FOCUS_MAIN[lean]] : [[...FOCUS_MAIN.upper, ...FOCUS_MAIN.lower]]);
   for (const tier of ['T1', 'T2']) {
     while (have(tier) + k.count(tier) < (mix[tier] || 0) && k.budget >= 10
-      && halves.some(ps => k.strength(ps, `your ${tier} pick for this mix`, tier, { needMax: tier === 'T1' })));
+      && halves.some(ps => k.strength(ps, `your ${tier} pick for this mix`, tier, { needMax: tier === 'T1', allowRepeatPattern: true })));
   }
   // T3s: from the lean half's rotation, then the rest once that runs out; every one stays in the time.
   const want = (mix.T3 || 0) - have('T3');
@@ -1493,6 +1539,64 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
     if (got < (mix[tier] || 0)) notes.push(`Only ${got} of ${mix[tier]} ${tier} fit${lean ? ` for ${lean}-body work` : ''} in ${ci.minutes} minutes here.`);
   }
   return { blocks: merged, notes: [...notes, ...k.notes], minutesUsed: Math.round(blocksMinutes(state, merged)), ready: readinessSummary(state, ci, t) };
+}
+
+// 1-tap reroll for a single unstarted block: picks the next best replacement at this location and tier,
+// preferring the same family, then same movement pattern, then same body region, then any compatible lift.
+// `avoidIds`: exercise IDs already tried on this block so repeated taps cycle cleanly. Returns { exercise, scheme } or null.
+export function rerollBlock(state, session, block, avoidIds = [], t = Date.now()) {
+  const cur = byId(state.exercises, block?.exerciseId);
+  if (!cur) return null;
+  const loc = placeOf(state, session);
+  const tr = tasteFor(state, t);
+  const inSession = new Set((session.blocks || []).map(b => b.exerciseId));
+  const avoid = new Set(avoidIds);
+  const skipped = new Set(session.skip || []);
+  const tier = block.tier;
+  const curPat = movementPattern(state, cur);
+  const curReg = bodyRegion(state, cur);
+  const lean = leanOf(session);
+  const role = e => e.role ?? guessRole(e.name, e.metric, e.explosive);
+  const fitTier = e => {
+    if (tier === 'JUMP') return isJump(e);
+    if (tier === 'COND') return isConditioning(state, e);
+    if (tier === 'TECH') return !!e.explosive && !isJump(e);
+    if (isStrength(tier)) return !isJump(e) && !isConditioning(state, e) && (e.metric === 'load_reps' || e.explosive);
+    return !e.explosive && !isConditioning(state, e) && !(e.equipment || []).some(q => q === 'rack' || q === 'dip-belt');
+  };
+  let cands = state.exercises.filter(e => !e.archived && !e.planOnly && isAvailable(e, loc)
+    && !inSession.has(e.id) && !avoid.has(e.id) && !skipped.has(e.familyId) && !isExcluded(tr, e.id) && fitTier(e));
+  if (isStrength(tier)) {
+    const mains = cands.filter(e => isMainLift(e) || e.explosive);
+    if (mains.length) cands = mains;
+  }
+  if (!cands.length) return null;
+  const exLast = new Map();
+  for (const s of state.sets) if (s.done && !s.warmup && s.loggedAt < t) exLast.set(s.exerciseId, Math.max(exLast.get(s.exerciseId) ?? 0, s.loggedAt));
+  const lately = e => (exLast.get(e.id) ?? 0) >= t - 182 * DAY;
+  const score = e => {
+    let s = 0;
+    if (e.familyId === cur.familyId) s += 4;
+    if (curPat && movementPattern(state, e) === curPat) s += 2.5;
+    const reg = bodyRegion(state, e);
+    if (curReg && reg === curReg) s += 1.2;
+    if (lean && reg) s += reg === lean ? 0.8 : -0.8;
+    if (lately(e)) s += 0.6;
+    if (estimatedMax(state, e.id) != null) s += 0.4;
+    s += tasteOf(tr, e.id) * 0.4;
+    return s;
+  };
+  cands.sort((a, b) => score(b) - score(a) || a.rank - b.rank);
+  const curSc = byId(state.schemes, block.schemeId);
+  const budget = Math.max(curSc?.minutes ?? 10, (session.minutes || 45) - blocksMinutes(state, (session.blocks || []).filter(b => b.id !== block.id), session.locationId));
+  for (const e of cands) {
+    const slot = slotFor(state, e, tier);
+    const dose = slotDose(state, slot, tier);
+    const sc = pickScheme(state, tier, e, schemeRoom(state, tier, budget, e.id), session, dose)
+      || (curSc && !overRepCap(e, curSc) ? curSc : schemeOptions(state, tier).find(x => !x.manualOnly && !overRepCap(e, x)));
+    if (sc) return { exercise: e, scheme: sc };
+  }
+  return null;
 }
 
 // Removes a dropped block's line from "How this was built".
@@ -1522,11 +1626,11 @@ function ownHalves(state, t, halves) {
 
 // Tops up a goal-driven suggestion from the library so the whole time block is used: on a heavy day with no heavy
 // lift yet, a T1 lift; then T2 lifts up to two (not on an easy day); then T3s, leaning toward the day's region if one was picked.
-function fillTime(state, ci, t, blocks, budget, famUsed, sessionBlocks = []) {
+function fillTime(state, ci, t, blocks, budget, famUsed, sessionBlocks = [], { avoidExercises = [], avoidFamilies = [] } = {}) {
   const lean = leanOf(ci);
   const strengthBlock = b => isStrength(b.tier) && !byId(state.exercises, b.exerciseId)?.explosive;
   const k = libraryKit(state, ci, t, budget, famUsed, [...sessionBlocks, ...blocks].filter(strengthBlock).map(b => b.exerciseId),
-    [...sessionBlocks, ...blocks].map(b => b.exerciseId));
+    [...sessionBlocks, ...blocks].map(b => b.exerciseId), { avoidExercises, avoidFamilies });
   const intro = `Your open goals fill ${ci.minutes - budget} of your ${ci.minutes} minutes, so the rest is from your library${lean ? `, leaning ${lean}-body` : ''}:`;
   // The half you lean toward first; the other half only once that one has a strength lift in each pattern.
   const halves = ownHalves(state, t, lean ? [FOCUS_MAIN[lean], FOCUS_MAIN[lean === 'upper' ? 'lower' : 'upper']] : [[...FOCUS_MAIN.upper, ...FOCUS_MAIN.lower]]);

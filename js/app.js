@@ -23,14 +23,14 @@ import * as M from './mobility.js';
 import * as P from './programs.js';
 import * as O from './onboard.js';
 import { TABS, INTENTS, LEANS, TIMES, REASONS, METRICS, WEEKDAYS, esc, round, opts, toast } from './ui-core.js';
-import { NATIVE, Nat, Pip, UPDATE_KEY, isNativeAway, pipBtn, initNative, nativeTimerAlerts, toeNotify, syncRecording, syncPipAuto, checkAppUpdate, updateDue, updateLink, startNative } from './ui-native.js';
+import { NATIVE, Nat, Pip, NativeBackup, UPDATE_KEY, isNativeAway, pipBtn, initNative, nativeTimerAlerts, toeNotify, syncRecording, syncPipAuto, checkAppUpdate, updateDue, updateLink, startNative } from './ui-native.js';
 import { photoFocus, slidesOn, photosCard, syncSlides } from './ui-slideshow.js';
 
 const appEl = document.getElementById('app');
 const navEl = document.getElementById('nav');
 const sheetEl = document.getElementById('sheet');
 
-const ui = { tab: 'today', ci: defaultCheckin(), sheet: null, plan: null, whyOpen: false, libQuery: '', focus: null, setPage: null, history: null, mix: { T1: 0, T2: 1, T3: 6 }, mixOpen: false };
+const ui = { tab: 'today', ci: defaultCheckin(), sheet: null, plan: null, whyOpen: false, libQuery: '', focus: null, setPage: null, history: null, mix: state.settings.lastMix ? { ...state.settings.lastMix } : { T1: 0, T2: 1, T3: 6 }, mixOpen: false, regenSeen: {}, rerollSeen: {} };
 
 // ---------- helpers ----------
 
@@ -1926,6 +1926,7 @@ function viewBlock(s, b, credit, idea = null) {
     ${pairHead}
     <div class="bhead"><button class="tier ${esc(b.tier)}" data-act="tierEdit" data-b="${esc(b.id)}" aria-label="Change tier">${esc(b.tier)} ▾</button>
       <button class="chip" data-act="swapEx" data-b="${esc(b.id)}">${esc(ex.name)} ▾</button>
+      ${sets.some(x => x.done) ? '' : `<button class="icon breroll" data-act="rerollBlock" data-b="${esc(b.id)}" aria-label="Try another exercise" title="Try another exercise">↻</button>`}
       <button class="chip" data-act="swapScheme" data-b="${esc(b.id)}">${esc(sc.name)} · ${b.pairOf ? '+' : ''}${round(L.setsMinutes(state, b, s.blocks))}m ▾</button>
       <button class="icon bremove" data-act="removeBlock" data-b="${esc(b.id)}" aria-label="Remove ${esc(ex.name)}" title="Remove exercise">✕</button></div>
     <div class="meta">${info.join(' · ')} ${restBtn}</div>
@@ -3509,16 +3510,43 @@ function sheetSwapEx(sh) {
   const { s, b } = findBlock(sh.blockId);
   const cur = exOf(b.exerciseId), fam = famOf(cur.familyId);
   const loc = L.placeOf(state, s);
-  // What you usually swap this for comes first, marked; favorites carry a star.
+  const q = (sh.q || '').trim().toLowerCase();
+  const scope = sh.scope || 'fam';
+  const part = L.bodyPart(state, cur);
   const usual = new Map(Taste.replacements(Taste.taste(state), cur.id, b.tier).map(r => [r.id, r.count]));
-  const alts = L.alternatives(state, cur, loc).sort((x, y) => (usual.get(y.id) ?? 0) - (usual.get(x.id) ?? 0));
+  const warn = a => a.metric !== 'load_reps' && !a.explosive && (b.tier === 'T1' || b.tier === 'T2') ? ' · won’t count' : '';
+  const row = (a, meta) => `<button class="row" data-act="pickEx" data-id="${esc(a.id)}"><span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
+      <span class="meta">${meta}${warn(a)}</span></button>`;
+  let list = '';
+  if (q) {
+    const matches = state.exercises.filter(e => !e.archived && e.id !== cur.id && L.isAvailable(e, loc)
+      && (e.name.toLowerCase().includes(q) || famOf(e.familyId)?.name.toLowerCase().includes(q)))
+      .sort((a, b) => (usual.get(b.id) ?? 0) - (usual.get(a.id) ?? 0) || a.rank - b.rank);
+    list = matches.map(a => row(a, esc(famOf(a.familyId)?.name ?? ''))).join('') || '<p class="muted">No matches here.</p>';
+  } else if (scope === 'part' && part) {
+    const samePart = state.exercises.filter(e => !e.archived && e.id !== cur.id && L.isAvailable(e, loc) && L.bodyPart(state, e) === part);
+    const groups = new Map();
+    for (const e of samePart.sort((a, b) => a.rank - b.rank)) {
+      const f = famOf(e.familyId)?.name ?? '';
+      groups.set(f, [...(groups.get(f) || []), e]);
+    }
+    list = [...groups].sort((a, b) => (a[0] === fam?.name ? -1 : b[0] === fam?.name ? 1 : a[0].localeCompare(b[0])))
+      .map(([f, xs]) => `<div class="label">${esc(f)}</div>${xs.map(a => row(a, usual.has(a.id) ? 'your usual' : '')).join('')}`).join('')
+      || '<p class="muted">Nothing else for this area here.</p>';
+  } else {
+    const alts = L.alternatives(state, cur, loc).sort((x, y) => (usual.get(y.id) ?? 0) - (usual.get(x.id) ?? 0));
+    list = alts.map(a => row(a, `${usual.has(a.id) ? 'your usual · ' : ''}${a.rank < cur.rank ? 'harder' : 'easier'}`)).join('')
+      || '<p class="muted">Nothing else in this category here.</p>';
+  }
   return `<h3>Swap ${esc(cur.name)}</h3><div class="meta">${esc(fam?.name)} at ${esc(loc?.name)}</div>
-    <div class="label">Why? <span class="hint">optional</span></div>${reasonChips(sh.reason)}
-    <div class="list">${alts.map(a => `<button class="row" data-act="pickEx" data-id="${esc(a.id)}"><span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
-      <span class="meta">${usual.has(a.id) ? 'your usual · ' : ''}${a.rank < cur.rank ? 'harder' : 'easier'}${a.metric !== 'load_reps' && !a.explosive && (b.tier === 'T1' || b.tier === 'T2') ? ' · won’t count' : ''}</span></button>`).join('')
-      || '<p class="muted">Nothing else in this category here.</p>'}
+    <input class="search" id="sheetq" data-sheetq value="${esc(sh.q || '')}" placeholder="Search any exercise" autocomplete="off">
+    ${q ? '' : `<div class="chips">
+      <button class="chip ${scope === 'fam' ? 'on' : ''}" data-act="swapScope" data-v="fam">${esc(fam?.name || 'Category')}</button>
+      ${part ? `<button class="chip ${scope === 'part' ? 'on' : ''}" data-act="swapScope" data-v="part">All ${esc(part)}</button>` : ''}
+      <button class="chip" data-act="swapAny">All exercises ›</button>
+    </div>`}
+    <div class="list">${list}
     <button class="row add" data-act="qaVariation" data-id="${esc(cur.id)}" data-from="swap">+ New variation</button>
-    <button class="row add" data-act="swapAny">All exercises ›</button>
     <button class="row add" data-act="tastePref" data-id="${esc(cur.id)}" data-v="never">${cur.pref === 'never' ? `Suggest ${esc(cur.name)} again` : `Never suggest ${esc(cur.name)}`}</button></div>`;
 }
 
@@ -3528,7 +3556,6 @@ function sheetSwapScheme(sh) {
   const budget = sessionBudget(s, b) - L.overhead(state, b.tier, b.exerciseId, s.locationId ?? null);
   const time = sc => round(L.setsMinutes(state, b, s.blocks, sc));
   return `<h3>Scheme for ${esc(ex.name)}</h3><div class="meta">${esc(b.tier)} · ${round(budget)} min left</div>
-    <div class="label">Why? <span class="hint">optional</span></div>${reasonChips(sh.reason)}
     <div class="list">${L.schemeOptions(state, b.tier).map(sc => {
       const load = L.targetLoad(state, ex, b.tier, sc, s.checkinAt);
       const bits = [`${time(sc)} min`, `${L.schemeReps(sc)} ${L.repUnit(b.tier)}`, load != null ? `${ex.bodyweight ? 'BW+' : ''}${load} ${unit()}` : '',
@@ -4148,6 +4175,7 @@ const actions = {
   },
   mixBuild: () => {
     const mix = { ...ui.mix };
+    state.settings.lastMix = { ...mix };
     const res = L.buildMix(state, ui.ci, mix);
     createSession(res.blocks, 'suggested', { mix, ready: res.ready, focusNotes: res.notes });
     ui.mixOpen = false;
@@ -4155,21 +4183,34 @@ const actions = {
     if (!res.blocks.length) toast('Nothing fits here. Try another location or more time.');
   },
 
-  // Another take on the same check-in: blocks you haven't started are rebuilt with the picks rotated; started ones stay.
+  // Another take on the same check-in: unstarted blocks are rebuilt avoiding the exercises and families just shown;
+  // started blocks stay. Cycles cleanly through available options before wrapping around.
   regen: () => {
     const s = currentSession();
     if (!s || !['suggested', 'swapped', 'focus'].includes(s.source)) return;
     const started = new Set(s.blocks.filter(b => state.sets.some(x => x.blockId === b.id && x.done)).map(b => b.id));
-    const before = s.blocks.filter(b => !started.has(b.id)).map(b => b.exerciseId).join();
+    const prevBlocks = s.blocks.filter(b => !started.has(b.id));
+    const prevEx = prevBlocks.map(b => b.exerciseId);
+    const prevFam = [...new Set(prevBlocks.map(b => exOf(b.exerciseId)?.familyId).filter(Boolean))];
+    const before = prevEx.join();
+    const seen = ui.regenSeen[s.id] ?? (ui.regenSeen[s.id] = new Set());
+    for (const id of prevEx) seen.add(id);
     const keep = keepStarted(s);
     s.variant = (s.variant || 0) + 1;
     s.source = s.focusRegion ? 'focus' : 'suggested';
     const ci = { ...s, minutes: sessionBudget(s) };
     const excludeFamilies = keep.map(b => exOf(b.exerciseId)?.familyId);
-    const res = s.mix ? L.buildMix(state, ci, s.mix, Date.now(), { excludeFamilies, sessionBlocks: keep })
+    const build = opts => s.mix ? L.buildMix(state, ci, s.mix, Date.now(), opts)
       : s.focusRegion
-      ? L.buildFocus(state, ci, { region: s.focusRegion, explosive: !!s.focusExplosive }, Date.now(), { excludeFamilies, sessionBlocks: keep })
-      : L.buildSuggestion(state, ci, Date.now(), { excludeFamilies, sessionBlocks: keep });
+      ? L.buildFocus(state, ci, { region: s.focusRegion, explosive: !!s.focusExplosive }, Date.now(), opts)
+      : L.buildSuggestion(state, ci, Date.now(), opts);
+    let res = build({ excludeFamilies, sessionBlocks: keep, avoidExercises: [...seen], avoidFamilies: prevFam });
+    let wrapped = false;
+    if ((!res.blocks.length && prevBlocks.length) || res.blocks.map(b => b.exerciseId).join() === before) {
+      seen.clear();
+      res = build({ excludeFamilies, sessionBlocks: keep });
+      wrapped = true;
+    }
     s.blocks.push(...res.blocks);
     L.pairT3s(state, s.blocks, L.placeOf(state, s));
     for (const b of res.blocks) genSets(s, b);
@@ -4180,8 +4221,8 @@ const actions = {
       s.goalMinutes = res.goalMinutes;
     }
     save(); render(); window.scrollTo(0, 0);
-    // Your goals' lifts stay put, so a workout of only those can come back the same.
-    toast(res.blocks.map(b => b.exerciseId).join() === before ? 'Same again: your goals fill this one' : 'New take on today');
+    const after = res.blocks.map(b => b.exerciseId).join();
+    toast(after === before ? 'Nothing else fits here' : wrapped ? 'Back to the top — cycled through options' : 'New take on today');
   },
 
   startPlan: d => {
@@ -4282,7 +4323,29 @@ const actions = {
     toast(b.amrap ? 'Last set is AMRAP: double the reps or more and next time goes up 10' : 'AMRAP off');
   },
 
-  swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, reason: null }),
+  swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'fam', q: '', reason: null }),
+  swapScope: d => { ui.sheet.scope = d.v; renderSheet(); },
+  rerollBlock: d => {
+    const { s, b } = findBlock(d.b);
+    if (!s || !b) return;
+    const seen = ui.rerollSeen[b.id] ?? (ui.rerollSeen[b.id] = new Set());
+    seen.add(b.exerciseId);
+    let pick = L.rerollBlock(state, s, b, [...seen]);
+    if (!pick && seen.size > 1) {
+      seen.clear();
+      seen.add(b.exerciseId);
+      pick = L.rerollBlock(state, s, b, [...seen]);
+    }
+    if (!pick) { toast('No other exercise fits here'); return; }
+    const snap = sessionSnap(s);
+    b.exerciseId = pick.exercise.id;
+    b.schemeId = pick.scheme.id;
+    b.slotId = slotIdFor(pick.exercise.id, b.tier);
+    if (s.source === 'suggested') s.source = 'swapped';
+    genSets(s, b);
+    save(); render();
+    toast(`Swapped to ${pick.exercise.name}`, () => restoreSnap(snap));
+  },
   swapScheme: d => openSheet({ type: 'swapScheme', blockId: d.b, reason: null }),
   reason: d => { ui.sheet.reason = ui.sheet.reason === d.v ? null : d.v; renderSheet(); },
   pickEx: d => swapTo(d.id),
@@ -5468,6 +5531,10 @@ const actions = {
   // Downloads are blocked in some hosts (e.g. claude.ai artifacts), so the clipboard is the fallback.
   copyBackup: () => {
     const json = JSON.stringify(state);
+    if (NATIVE && json.length > 18000) {
+      toast('Backup is too large for Android clipboard — use Save backup to… instead.');
+      return;
+    }
     const done = () => { state.settings.lastExportAt = Date.now(); save(); render(); toast('Backup copied. Paste it somewhere safe.'); };
     const fallback = () => openSheet({ type: 'backupText', json });
     try {
@@ -5476,12 +5543,24 @@ const actions = {
       fallback();
     }
   },
-  // Share sheet on phones (Files, iCloud Drive, Google Drive, email), a download elsewhere. Only a completed share or
-  // download counts as a backup. Built and shared in one go: the browser wants the share to start from the tap.
+  // Native Android file picker (Storage Access Framework) inside the app, share sheet on mobile browsers,
+  // a download elsewhere. Only a completed save/share/download counts as a backup.
   saveBackup: () => {
     const name = `fitness-backup-${L.dayKey()}.json`;
     const text = JSON.stringify(state, null, 2);
     const done = () => { state.settings.lastExportAt = Date.now(); save(); render(); toast('Backup saved'); };
+    if (NATIVE) {
+      const nb = NativeBackup();
+      if (nb) {
+        nb.save({ name, text }).then(
+          r => { if (r?.saved) done(); },
+          e => toast(`Could not save backup: ${e?.message || 'unknown error'}`)
+        );
+        return;
+      }
+      toast('Update the Android app to save backup files, or use cloud sync.');
+      return;
+    }
     const download = () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));

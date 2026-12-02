@@ -123,6 +123,12 @@ step('choose the mix, then regenerate it', () => {
   click('[data-act=regen]');
   const after = qa('section.block').map(b => b.querySelector('[data-act=swapEx]').innerText).join();
   check('regenerate keeps the mix but changes picks', after !== before && tiers().filter(t => /^T2/.test(t)).length === 1, after);
+  // 1-tap reroll swaps a single unstarted block without touching the rest.
+  const t2b = qa('section.block').find(b => /^T2/.test(b.querySelector('.tier').innerText.trim()));
+  const t2Before = t2b.querySelector('[data-act=swapEx]').innerText;
+  click(t2b.querySelector('[data-act=rerollBlock]'));
+  const t2After = qa('section.block').find(b => /^T2/.test(b.querySelector('.tier').innerText.trim())).querySelector('[data-act=swapEx]').innerText;
+  check('1-tap reroll swaps just that block', t2After !== t2Before, `${t2Before} -> ${t2After}`);
   // A started block stays whole: its sets left to do aren't dropped, and it counts toward the mix.
   const t3 = () => qa('section.block').find(b => /^T3/.test(b.querySelector('.tier').innerText.trim()));
   const started = t3(), name = started.querySelector('[data-act=swapEx]').innerText, sets = started.querySelectorAll('.set:not(.warm)').length;
