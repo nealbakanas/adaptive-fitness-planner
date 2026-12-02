@@ -3512,7 +3512,7 @@ function sheetReroll(sh) {
   const loc = L.placeOf(state, s);
   const opts = L.rerollOptions(state, s, b, { limit: 8 });
   const row = ({ exercise: a, scheme: sc, lastAt, usual, relation }) => {
-    const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? `last ${ago(lastAt)}` : ''].filter(Boolean);
+    const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? fmtAgo(lastAt) : ''].filter(Boolean);
     return `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}" data-sc="${esc(sc.id)}">
       <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
       <span class="meta">${esc(bits.join(' · '))}</span></button>`;

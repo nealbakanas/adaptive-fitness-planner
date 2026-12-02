@@ -123,7 +123,8 @@ step('choose the mix, then regenerate it', () => {
   click('[data-act=regen]');
   const after = qa('section.block').map(b => b.querySelector('[data-act=swapEx]').innerText).join();
   check('regenerate keeps the mix but changes picks', after !== before && tiers().filter(t => /^T2/.test(t)).length === 1, after);
-  // Targeted reroll opens a short ranked list of familiar alternatives and swaps just that block in 1 tap.
+  // Targeted reroll opens a short ranked list of familiar alternatives (including ones with logged history) and swaps just that block.
+  state.sets.push({ id: L.uid(), sessionId: 'prior', blockId: 'prior', exerciseId: 'ex-front-squat', tier: 'T2', load: 185, reps: 5, done: true, loggedAt: Date.now() - 3 * 864e5 });
   const t2b = qa('section.block').find(b => /^T2/.test(b.querySelector('.tier').innerText.trim()));
   const t2Before = t2b.querySelector('[data-act=swapEx]').innerText;
   click(t2b.querySelector('[data-act=rerollBlock]'));
