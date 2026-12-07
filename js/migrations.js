@@ -319,5 +319,10 @@ export function migrate(s) {
     }
     s.version = 37;
   }
+  if (s.version < 38) {
+    s.settings.learnTaste = false;
+    s.mixPresets ??= [];
+    s.version = 38;
+  }
   return s;
 }

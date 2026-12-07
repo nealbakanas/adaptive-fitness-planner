@@ -17,8 +17,9 @@ const TEMPORARY = new Set(['Equipment busy', 'Time']);
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 // Every vote: { id, points, at, kind }. `kind` for readers of the explanation: to, add, kept, away, removed.
+// Off by default (`learnTaste !== true`): explicit ★ Favorites and Never suggest always apply without hidden habit learning.
 export function tasteEvents(state) {
-  if (state.settings?.learnTaste === false) return [];
+  if (state.settings?.learnTaste !== true) return [];
   const since = state.settings?.tasteSince ?? 0;
   const setsByBlock = new Map();
   for (const s of state.sets) {
@@ -63,7 +64,7 @@ export function taste(state, t = Date.now()) {
     if (ev.at > t) continue;
     raw.set(ev.id, (raw.get(ev.id) ?? 0) + ev.points * 0.5 ** ((t - ev.at) / (HALF_LIFE_DAYS * DAY)));
   }
-  if (state.settings?.learnTaste !== false) {
+  if (state.settings?.learnTaste === true) {
     const since = state.settings?.tasteSince ?? 0;
     for (const sess of state.sessions) for (const b of sess.blocks || []) for (const w of b.swaps || []) {
       if (w.type !== 'exercise' || TEMPORARY.has(w.reason) || w.at < since || w.at > t) continue;

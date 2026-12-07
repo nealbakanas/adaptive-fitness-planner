@@ -1152,6 +1152,20 @@ test('rerollBlock swaps one block cleanly without repeating session exercises or
   ok(opts.length >= 2 && opts.length <= 6 && opts.every(o => o.exercise.id !== target.exerciseId && !sess.blocks.some(b => b.exerciseId === o.exercise.id)), 'bounded unique list');
   ok(opts.some(o => o.exercise.id === 'ex-bss' && o.lastAt != null), 'familiar logged exercise surfaces with lastAt');
 });
+test('buildMix with pinnedSlots: pinned goals go in locked, count toward mix totals, and untapped goals stay eligible', () => {
+  const s = seed();
+  const c = { locationId: s.locations[1].id, minutes: 60, fatigue: 2, intent: 'auto', lean: 'lower' };
+  const res = L.buildMix(s, c, { T1: 0, T2: 2, T3: 4 }, Date.now(), { pinnedSlots: ['sl-t2-jumps', 'sl-t2-clean'] });
+  const j = res.blocks.filter(b => b.tier === 'JUMP');
+  const t2 = res.blocks.filter(b => b.tier === 'T2');
+  const t3 = res.blocks.filter(b => b.tier === 'T3');
+  eq(j.length, 1, 'pinned JUMP goal included even without Add jumps');
+  ok(j[0].locked, 'pinned JUMP block is locked');
+  eq(t2.length, 2, `pinned T2 counts toward the 2 T2 total: ${t2.map(b => b.exerciseId)}`);
+  ok(t2.some(b => b.slotId === 'sl-t2-clean' && b.locked), 'pinned clean is included and locked');
+  ok(t2.some(b => b.slotId !== 'sl-t2-clean' && !b.locked), 'second T2 auto-filled unlocked');
+  eq(t3.length, 4, '4 T3s filled');
+});
 test('jumps are their own category: only with Add jumps, one block, never a T2, toward the jumps goal', () => {
   const s = seed();
   const ex = b => s.exercises.find(e => e.id === b.exerciseId);
@@ -1554,7 +1568,7 @@ test('v19: data saved before it opens with savedAt unset, and the summary counts
   eq([m.version, m.savedAt], [CURRENT_VERSION, null]);
   s.sessions.push({ id: 'x', firstSetAt: 1 }, { id: 'y', firstSetAt: null });
   s.sets.push({ done: true, warmup: false }, { done: true, warmup: true }, { done: false });
-  eq(V.summaryOf(s), { version: 37, workouts: 1, sets: 1 });
+  eq(V.summaryOf(s), { version: CURRENT_VERSION, workouts: 1, sets: 1 });
 });
 atest('the vault: a second copy, snapshots that list newest first, and pruning', async () => {
   if (!V.available()) return; // no IndexedDB here (the rules also run outside a browser)
@@ -1583,10 +1597,21 @@ import * as T from './taste.js';
 // A state with swap and removal events on a past session: [{ type, from, to, reason, tier, daysAgo }].
 const tasteState = (events = [], extra = {}) => {
   const s = seed();
+  s.settings.learnTaste = true;
   s.sessions.push({ id: 'ts', status: 'done', source: 'swapped', checkinAt: Date.now() - 3 * DAY, firstSetAt: Date.now() - 3 * DAY, blocks: events.map((ev, i) => ({
     id: `tb${i}`, tier: ev.tier ?? 'T3', exerciseId: ev.to ?? ev.from, schemeId: 's-t3-3x15', swaps: [{ type: ev.type ?? 'exercise', from: ev.from, to: ev.to, reason: ev.reason, at: Date.now() - (ev.daysAgo ?? 3) * DAY }] })), ...extra });
   return s;
 };
+test('taste: automatic swap learning is off by default (only explicit fav/never apply)', () => {
+  const s = seed();
+  s.sessions.push({ id: 'ts', status: 'done', source: 'swapped', checkinAt: Date.now() - DAY, firstSetAt: Date.now() - DAY,
+    blocks: [{ id: 'b1', tier: 'T3', exerciseId: 'ex-leg-ext', schemeId: 's-t3-3x15', swaps: [{ type: 'exercise', from: 'ex-calf-raise', to: 'ex-leg-ext', at: Date.now() - DAY }] }] });
+  eq(T.taste(s).score.size, 0, 'no learned swap scores by default');
+  s.exercises.find(e => e.id === 'ex-calf-raise').pref = 'fav';
+  s.exercises.find(e => e.id === 'ex-leg-ext').pref = 'never';
+  const tr = T.taste(s);
+  ok(T.tasteOf(tr, 'ex-calf-raise') === 2 && T.isExcluded(tr, 'ex-leg-ext'), 'explicit fav and never still work');
+});
 test('taste: each signal is a gentle nudge, and fades with a 6-week half-life', () => {
   const sc = (events, id) => T.tasteOf(T.taste(tasteState(events)), id);
   const near = (a, b) => Math.abs(a - b) < 0.08;

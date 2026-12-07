@@ -229,7 +229,7 @@ export function seed() {
   ];
 
   const s = splitCategories({
-    version: 37,
+    version: 38,
     savedAt: null, // when this data was last saved (store.js save()); compared with the IndexedDB copy
     settings: {
       weekStartDay: 1, // Monday
@@ -242,7 +242,7 @@ export function seed() {
       t3Areas: false, // T3 goals as areas with no weekly count (logic.js isArea): off for new installs
       week: { workouts: null, minutes: null }, // your usual week for the goal budget; null = from your recent check-ins
       onboarded: false, // a new install starts with the setup (js/onboard.js)
-      learnTaste: true,  // suggestions follow your swaps, removals and favorites (js/taste.js)
+      learnTaste: false, // opt-in: off by default so picks stay predictable (explicit fav/never still apply)
       tasteSince: null,  // "Forget what it learned" sets this: older swaps and removals are ignored
       learnPace: true,   // time estimates follow how long you take (js/pace.js)
       paceSince: null,   // Reset sets this: older workouts don't count toward your pace
@@ -271,6 +271,7 @@ export function seed() {
     families, exercises, schemes, slots,
     mobility: mobilitySeed(), // separate from strength: { exercises, routines, sessions }
     plans: [],
+    mixPresets: [], // saved Mix shapes (mix counts, lean, minutes, pinned weekly goals)
     programs: {}, // fixed programs you're running (js/programs.js), e.g. aa2: { startedAt, week, day, finished, verticals }
     sessions: [],
     sets: [],

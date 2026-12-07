@@ -9,6 +9,7 @@ const check = (name, cond, extra = '') => out.push([cond ? 'PASS' : 'FAIL', name
 const q = s => document.querySelector(s);
 const qa = s => [...document.querySelectorAll(s)];
 const click = s => { const el = typeof s === 'string' ? q(s) : s; if (!el) throw new Error(`missing ${s}`); el.click(); };
+const startSuggested = () => { click('[data-act=suggest]'); if (q('[data-act=startWorkout]')) click('[data-act=startWorkout]'); };
 const fire = (el, type) => el.dispatchEvent(new Event(type, { bubbles: true }));
 const setVal = (el, v, type = 'change') => { el.value = v; fire(el, type); };
 const text = () => q('#app').innerText;
@@ -59,7 +60,7 @@ step('check-in renders', () => check('check-in renders', text().includes('Check 
 
 step('fresh suggestion', () => {
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   check('session shows blocks', qa('section.block').length > 0);
   check('a fresh day needs no readiness line', !q('.sub.ready'), text().slice(0, 200));
   check('explosive block first', /Block|Power clean|Broad jump|Box jump|Depth jump|Jump/i.test(qa('section.block')[0].innerText), qa('section.block')[0].innerText.slice(0, 80));
@@ -73,7 +74,7 @@ step('low energy keeps power work (the default), with the switch in Settings', (
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
   click('[data-k=energy][data-v="1"]');
-  click('[data-act=suggest]');
+  startSuggested();
   check('the header says power work stays', /Low energy: power work stays/.test(text()), text().slice(0, 300));
   click('[data-act=recheck]');
   // The rest of these steps check the technique-when-tired mode.
@@ -87,7 +88,7 @@ step('low energy keeps power work (the default), with the switch in Settings', (
 step('tired check-in gives technique', () => {
   onlyAt('loc-basement');
   click('[data-k=energy][data-v="1"]');
-  click('[data-act=suggest]');
+  startSuggested();
   check('technique block present', qa('.bhead').some(h => /TECH/.test(h.innerText)), qa('.bhead').map(h => h.innerText.replace(/\n/g, ' ')).join(' | '));
   check('tired readiness shown', /Tired/.test(text()));
 });
@@ -106,33 +107,55 @@ step('power block while tired offers one-tap technique', () => {
   store.state.settings.recovery.powerWhenTired = true; store.save();
 });
 
-step('choose the mix, then regenerate it', () => {
+step('choose the mix, weekly goals, presets, compact composer, then regenerate', () => {
   onlyAt('loc-basement');
+  check('weekly goals scoreboard visible on Check-in', /Open this week/.test(text()) && qa('[data-act=pinGoal]').length >= 3);
   click('[data-k=minutes][data-v="45"]');
   click('[data-k=lean][data-v=lower]');
   click('[data-act=mixStep][data-t=T3][data-d="1"]');
   click('[data-act=mixStep][data-t=T3][data-d="1"]');
   const jumps = q('[data-ci-jumps]');
   check('Add jumps is off by default', jumps && !jumps.checked);
-  jumps.checked = true; jumps.dispatchEvent(new Event('change', { bubbles: true }));
+  // Pin Jumps and Power Clean directly from the Open this week board.
+  click('[data-act=pinGoal][data-id=sl-t2-jumps]');
+  click('[data-act=pinGoal][data-id=sl-t2-clean]');
+  check('pinned goals show active state', q('[data-act=pinGoal][data-id=sl-t2-jumps]').classList.contains('on') && q('[data-act=pinGoal][data-id=sl-t2-clean]').classList.contains('on'));
+  // Save and reload a Mix preset.
+  click('[data-act=presetSaveOpen]');
+  setVal(q('#preset-name'), 'Monday power', 'input');
+  click('#sheet [data-act=presetSaveDo]');
+  check('saved mix preset chip appears', qa('[data-act=presetLoad]').some(b => b.innerText === 'Monday power'));
+  click('[data-act=presetLoad]');
+  // Build workout opens the compact 1-screen Composer first.
   click('[data-act=mixBuild]');
-  check('Add jumps gives one JUMP block', qa('section.block').filter(b => /^JUMP/.test(b.querySelector('.tier').innerText.trim())).length === 1);
-  const tiers = () => qa('section.block').map(b => b.querySelector('.tier').innerText.trim());
-  check('mix: one T2 and several T3s', tiers().filter(t => /^T2/.test(t)).length === 1 && tiers().filter(t => /^T3/.test(t)).length >= 4, tiers().join(','));
-  const before = qa('section.block').map(b => b.querySelector('[data-act=swapEx]').innerText).join();
+  check('Build workout opens compact 1-screen composer', !!q('.composer-list') && !!q('[data-act=startWorkout]'), text().slice(0, 200));
+  const cTiers = () => qa('.composer-list .crow .tier').map(el => el.innerText.trim());
+  check('pinned goals included and count toward mix totals', cTiers().filter(t => t === 'JUMP').length === 1 && cTiers().filter(t => t === 'T2').length === 1 && cTiers().filter(t => t === 'T3').length >= 4, cTiers().join(','));
+  // Locking a T3 in the composer preserves it across Regenerate while unlocked T3s change.
+  const firstT3Row = qa('.composer-list .crow').find(r => r.querySelector('.tier').innerText.trim() === 'T3');
+  const lockedName = firstT3Row.querySelector('.cname').innerText;
+  click(firstT3Row.querySelector('[data-act=lockBlock]'));
+  const compBefore = qa('.composer-list .cname').map(el => el.innerText).join();
   click('[data-act=regen]');
-  const after = qa('section.block').map(b => b.querySelector('[data-act=swapEx]').innerText).join();
-  check('regenerate keeps the mix but changes picks', after !== before && tiers().filter(t => /^T2/.test(t)).length === 1, after);
-  // Targeted reroll opens a short ranked list of familiar alternatives (including ones with logged history) and swaps just that block.
+  const compAfter = qa('.composer-list .cname').map(el => el.innerText).join();
+  check('regenerate in composer keeps locked block and swaps unlocked picks', compAfter !== compBefore && qa('.composer-list .cname').some(el => el.innerText === lockedName), `${compBefore} -> ${compAfter}`);
+  // Tapping an exercise in the composer opens the unified search + familiar-first sheet.
   state.sets.push({ id: L.uid(), sessionId: 'prior', blockId: 'prior', exerciseId: 'ex-front-squat', tier: 'T2', load: 185, reps: 5, done: true, loggedAt: Date.now() - 3 * 864e5 });
-  const t2b = qa('section.block').find(b => /^T2/.test(b.querySelector('.tier').innerText.trim()));
-  const t2Before = t2b.querySelector('[data-act=swapEx]').innerText;
-  click(t2b.querySelector('[data-act=rerollBlock]'));
+  const t2Row = qa('.composer-list .crow').find(r => r.querySelector('.tier').innerText.trim() === 'T2');
+  const t2Before = t2Row.querySelector('.cname').innerText;
+  click(t2Row.querySelector('[data-act=rerollBlock]'));
   const rerollRows = qa('#sheet [data-act=rerollPick]');
-  check('reroll opens a targeted list of options', rerollRows.length >= 2 && rerollRows.length <= 8, String(rerollRows.length));
+  check('reroll opens a targeted list with search bar', !!q('#sheet #sheetq') && rerollRows.length >= 2 && rerollRows.length <= 8, String(rerollRows.length));
   click(rerollRows[0]);
-  const t2After = qa('section.block').find(b => /^T2/.test(b.querySelector('.tier').innerText.trim())).querySelector('[data-act=swapEx]').innerText;
+  const t2After = qa('.composer-list .crow').find(r => r.querySelector('.tier').innerText.trim() === 'T2').querySelector('.cname').innerText;
   check('picking a reroll option swaps just that block', t2After !== t2Before, `${t2Before} -> ${t2After}`);
+  // Start workout expands into the logging view; Outline jumps back and Resume returns.
+  click('[data-act=startWorkout]');
+  const tiers = () => qa('section.block').map(b => b.querySelector('.tier').innerText.trim());
+  check('Start workout opens logging blocks', qa('section.block').length >= 5 && !!q('[data-act=editOutline]'));
+  click('[data-act=editOutline]');
+  check('Outline returns to compact view', !!q('.composer-list'));
+  click('[data-act=startWorkout]');
   // A started block stays whole: its sets left to do aren't dropped, and it counts toward the mix.
   const t3 = () => qa('section.block').find(b => /^T3/.test(b.querySelector('.tier').innerText.trim()));
   const started = t3(), name = started.querySelector('[data-act=swapEx]').innerText, sets = started.querySelectorAll('.set:not(.warm)').length;
@@ -177,7 +200,7 @@ step('supersets, real rest, pause and resume, more time', () => {
   onlyAt('loc-basement');
   click('[data-k=minutes][data-v="60"]'); // long enough for T3 supersets once warm-ups and changeovers count
   click('[data-k=energy][data-v="5"]');
-  click('[data-act=suggest]');
+  startSuggested();
   check('suggested T3s are all grouped', qa('section.block').filter(b => /^T3/.test(b.querySelector('.tier').innerText)).every(b => b.classList.contains('paired') || b.classList.contains('haspair')));
   for (const b of qa('[data-act=pairUnlink]')) click(b); // start from no supersets to test the idea row
   const idea = q('[data-act=pairAdd]');
@@ -263,7 +286,7 @@ check('a T3-led group exists', !!lead);
 step('video links must be web links', () => {
   for (const e of state.exercises) e.youtube = 'javascript:alert(1)';
   click('[data-act=nav][data-tab=today]');
-  click('[data-act=suggest]');
+  startSuggested();
   check('no javascript: link rendered', qa('section.block').length > 0 && !qa('a').some(a => /^javascript:/i.test(a.getAttribute('href') || '')));
   for (const e of state.exercises) e.youtube = '';
   click('[data-act=recheck]');
@@ -297,7 +320,7 @@ step('mobility: routine session, body-part picks, mobility in a workout, library
   click('[data-act=nav][data-tab=today]');
 
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   click('[data-act=mobPick][data-mode=workout]');
   click('[data-act=mobPart][data-v="Hip flexors"]');
   click('[data-act=mobPart][data-v="Adductors"]');
@@ -404,7 +427,7 @@ step('archiving hides an exercise until you ask for it', () => {
 
 step('warm-ups are optional, only for T1/T2, and never fill the working sets', () => {
   click('[data-act=nav][data-tab=today]');
-  if (!q('[data-act=addEx]')) { onlyAt('loc-basement'); click('[data-act=suggest]'); }
+  if (!q('[data-act=addEx]')) { onlyAt('loc-basement'); startSuggested(); }
   click('[data-act=addEx]');
   click('[data-act=addExTier][data-t=T2]');
   pickEx('ex-deficit-rdl');
@@ -441,6 +464,7 @@ step('focused workouts from check-in and when a suggestion is thin', () => {
   onlyAt('loc-basement');
   click('[data-k=minutes][data-v="60"]');
   click('[data-act=focus][data-r=lower][data-x="1"]');
+  click('[data-act=startWorkout]');
   check('focused lower + explosive workout', /Lower body \+ explosive/i.test(q('header.top .sub')?.innerText) && qa('section.block').length >= 4, text().slice(0, 300));
   check('explains how it was built', /How this was built/.test(text()));
   click('[data-act=recheck]');
@@ -451,7 +475,7 @@ step('focused workouts from check-in and when a suggestion is thin', () => {
   click('[data-k=lean][data-v=lower]');
   check('lean picked', q('[data-k=lean][data-v=lower]').classList.contains('on'));
   check('focused workouts for the lean come first', q('[data-act=focus]').dataset.r === 'lower' && qa('[data-act=focus].lean').every(b => b.dataset.r === 'lower') && qa('[data-act=focus].lean').length === 2);
-  click('[data-act=suggest]');
+  startSuggested();
   check('thin suggestion offers a focused workout', !!q('.focusoffer [data-act=focus]'), text().slice(0, 300));
   check('the offer leads with the lean too', q('.focusoffer [data-act=focus]').dataset.r === 'lower' && q('.focusoffer [data-act=focus]').classList.contains('lean'));
   check('and fills the hour from the library anyway', qa('section.block').length >= 5 && Number(/est (\d+)/.exec(text())?.[1]) >= 50 && /lower lean/.test(text()), text().slice(0, 300));
@@ -503,7 +527,7 @@ step('Air Alert 2: optional, started from Plans, one day per finished session', 
 
 step('hold timer logs a timed set and starts the rest', () => {
   click('[data-act=nav][data-tab=today]');
-  if (!q('[data-act=addEx]')) { onlyAt('loc-basement'); click('[data-act=suggest]'); }
+  if (!q('[data-act=addEx]')) { onlyAt('loc-basement'); startSuggested(); }
   click('[data-act=addEx]');
   pickEx('ex-sorensen');
   // Do it on its own: an added T3 can join a superset, and then the rest waits for the end of the round.
@@ -775,7 +799,9 @@ step('taste: Learn from my swaps, Forget, favorites, Never suggest, and your usu
   click('[data-act=nav][data-tab=more]'); click('[data-act=setPage][data-p=you]');
   check('Settings has Learn from my swaps and a way to forget', /Learn from my swaps/.test(text()) && !!q('[data-act=tasteForget]'), text().slice(0, 300));
   const sw = q('input[data-bind="settings.learnTaste"]');
-  check('learning is on by default', sw.checked && st().settings.learnTaste !== false);
+  check('learning is off by default', !sw.checked && st().settings.learnTaste !== true);
+  sw.checked = true; fire(sw, 'change');
+  check('the switch turns it on', st().settings.learnTaste === true);
   sw.checked = false; fire(sw, 'change');
   check('the switch turns it off', st().settings.learnTaste === false);
   sw.checked = true; fire(sw, 'change');
@@ -796,7 +822,7 @@ step('taste: Learn from my swaps, Forget, favorites, Never suggest, and your usu
   // The swap sheet: your usual first, and Never suggest the one you're swapping away from.
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   const block = sess.blocks.find(b => b.tier === 'T3') ?? sess.blocks.at(-1);
   const cur = st().exercises.find(e => e.id === block.exerciseId);
@@ -858,7 +884,7 @@ step('pace: History shows planned and actual minutes; Settings shows the learned
   click('#sheet [data-act=sheetClose]');
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   const paced = st().sessions.filter(x => x.status === 'open').at(-1);
   check('the session estimate uses your pace', /est \d+/.test(text()) && !!L.pacedBlocks(st(), paced.blocks, paced.locationId ?? null), text().slice(0, 300));
   click('[data-act=finish]');
@@ -925,7 +951,7 @@ step('check-in at several locations', () => {
   click('[data-act=ciLoc][data-v=loc-basement]'); click('[data-act=ciLoc][data-v=loc-office]');
   check('the last one stays on', qa('[data-act=ciLoc].on').length === 1 && q('[data-act=ciLoc].on').dataset.v === 'loc-office');
   click('[data-act=ciLoc][data-v=loc-basement]');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   check('the workout keeps both, the first picked as the main one', JSON.stringify(sess.locationIds) === '["loc-office","loc-basement"]' && sess.locationId === 'loc-office');
   check('the header names both', /Office \+ Basement/.test(text()), text().slice(0, 200));
@@ -944,7 +970,7 @@ step('skip a category today: nothing from it is suggested', () => {
   check('check-in offers Skip today with your goal categories', !!q('[data-skip]') && !!q(`[data-act=ciSkip][data-v="${fam}"]`));
   click(`[data-act=ciSkip][data-v="${fam}"]`);
   check('tapping one skips it', q(`[data-act=ciSkip][data-v="${fam}"]`).classList.contains('on') && /Skip today: /.test(q('[data-skip] summary').innerText));
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   check('no block from it', !sess.blocks.some(b => st().exercises.find(e => e.id === b.exerciseId)?.familyId === fam));
   check('the header says what is skipped', /Skipping /.test(q('header.top').innerText));
@@ -965,7 +991,7 @@ step('conditioning: Add conditioning, an EMOM on the bike, the EMOM clock', () =
   const box = q('input[data-ci-cond]');
   check('check-in has Add conditioning, off by default', !!box && !box.checked);
   box.checked = true; fire(box, 'change');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   const b = sess.blocks.find(x => x.tier === 'COND');
   check('the workout has one conditioning block, last', !!b && sess.blocks.filter(x => x.tier === 'COND').length === 1 && [...document.querySelectorAll('section.block .tier')].at(-1)?.textContent.startsWith('COND'));
@@ -992,7 +1018,7 @@ step('conditioning supersets: the bike is the superset idea for the first T1 and
   const box = q('input[data-ci-condpair]');
   check('check-in has Conditioning supersets, off by default', !!box && !box.checked);
   box.checked = true; fire(box, 'change');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   const ideaFor = b => [...document.querySelectorAll('.pairidea')].find(x => x.querySelector(`[data-act=pairAdd][data-b="${b.id}"]`));
   const t1 = sess.blocks.find(b => b.tier === 'T1'), t2s = sess.blocks.filter(b => b.tier === 'T2' && !sess.blocks.some(x => x.pairOf === b.id));
@@ -1019,7 +1045,7 @@ step('the bike added by hand is conditioning, during a workout and in History', 
   const st = () => store.state;
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   click('[data-act=addEx]');
   check('the add sheet starts at T3', q('#sheet [data-act=addExTier].on')?.dataset.t === 'T3');
@@ -1046,7 +1072,7 @@ step('continue a finished workout, from History or the check-in screen', () => {
   const st = () => store.state;
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   const b = sess.blocks.find(x => x.tier !== 'JUMP');
   const sets = () => st().sets.filter(x => x.blockId === b.id && !x.warmup);
@@ -1085,7 +1111,7 @@ step('sets added in History, then Continue: asks whether they were done, and mer
   const run = answer => {
     click('[data-act=nav][data-tab=today]');
     onlyAt('loc-basement');
-    click('[data-act=suggest]');
+    startSuggested();
     const sess = st().sessions.filter(x => x.status === 'open').at(-1);
     const [first, later] = sess.blocks.filter(b => b.tier !== 'JUMP' && b.tier !== 'COND');
     // This morning: only the first exercise.
@@ -1125,7 +1151,7 @@ step('a PR shows a trophy on the set and says what it beat', () => {
   const st = () => store.state;
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   const b = sess.blocks.find(x => st().exercises.find(e => e.id === x.exerciseId)?.metric === 'load_reps' && !st().exercises.find(e => e.id === x.exerciseId)?.bodyweight);
   const ex = st().exercises.find(e => e.id === b.exerciseId);
@@ -1223,7 +1249,7 @@ step('the morning check: energy and pain, then no jumps on a sore morning', () =
   check('and the check-in energy follows it', q('[data-act=ci][data-k=energy][data-v="4"]')?.classList.contains('on'));
   onlyAt('loc-basement');
   const jumps = q('[data-ci-jumps]'); if (!jumps.checked) { jumps.checked = true; fire(jumps, 'change'); }
-  click('[data-act=suggest]');
+  startSuggested();
   const sess = st().sessions.filter(x => x.status === 'open').at(-1);
   check('a suggestion with jumps on has none', !sess.blocks.some(b => b.tier === 'JUMP'));
   check('says why, with the holds in the workout', /No jumps today \(Knee/.test(text()) && (sess.mobility || []).some(it => it.exerciseId === 'mob-spanish-squat-hold'), text().slice(0, 500));
@@ -1355,7 +1381,7 @@ step('jumps: an optional height, and a record for the best', () => {
   const st = () => store.state;
   onlyAt('loc-basement');
   const jumps = q('[data-ci-jumps]'); if (!jumps.checked) { jumps.checked = true; fire(jumps, 'change'); }
-  click('[data-act=suggest]');
+  startSuggested();
   const b = st().sessions.filter(x => x.status === 'open').at(-1)?.blocks.find(x => x.tier === 'JUMP');
   check('a jump block has a height or distance field', !!b && !!q('[data-f=jump]'), text().slice(0, 300));
   if (b) {
@@ -1455,7 +1481,7 @@ step('picking an exercise: recent first, body-part chips, search looks everywher
   const st = () => store.state;
   click('[data-act=nav][data-tab=today]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   click('[data-act=addEx]');
   check('opens on your recent exercises, not the whole library', /recent/i.test(sheet()) && qa('#sheet [data-act=addExPick]').length <= 8, sheet().slice(0, 300));
   click('#sheet [data-act=addExPart][data-v="Legs"]');
@@ -1620,7 +1646,7 @@ try {
   click('[data-act=nav][data-tab=today]');
   if (q('[data-act=recheck]')) click('[data-act=recheck]');
   onlyAt('loc-basement');
-  click('[data-act=suggest]');
+  startSuggested();
   check('a workout shows the heart-rate button', /Heart rate/.test(pill()?.textContent ?? ''), pill()?.outerHTML);
   click(pill()); await tick(50);
   check('tapping it connects the strap and remembers it', /connected/.test(document.body.textContent) && S().settings.hrStrap === 'Powr Labs HR' && pill()?.classList.contains('live'));
@@ -1967,7 +1993,7 @@ step('a workout still going at midnight carries on; one left open since the day 
     click('[data-act=nav][data-tab=today]');
     if (q('[data-act=recheck]')) click('[data-act=recheck]');
     onlyAt('loc-basement');
-    click('[data-act=suggest]');
+    startSuggested();
     click(q('section.block .set:not(.warm) [data-act=check]'));
     const s = S().sessions.filter(x => x.status === 'open').at(-1), day0 = s.day;
     // Five past midnight, an hour into the workout.

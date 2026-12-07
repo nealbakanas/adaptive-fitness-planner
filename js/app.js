@@ -30,7 +30,7 @@ const appEl = document.getElementById('app');
 const navEl = document.getElementById('nav');
 const sheetEl = document.getElementById('sheet');
 
-const ui = { tab: 'today', ci: defaultCheckin(), sheet: null, plan: null, whyOpen: false, libQuery: '', focus: null, setPage: null, history: null, mix: state.settings.lastMix ? { ...state.settings.lastMix } : { T1: 0, T2: 1, T3: 6 }, mixOpen: false, regenSeen: {}, rerollSeen: {} };
+const ui = { tab: 'today', ci: defaultCheckin(), sheet: null, plan: null, whyOpen: false, libQuery: '', focus: null, setPage: null, history: null, mix: state.settings.lastMix ? { ...state.settings.lastMix } : { T1: 0, T2: 1, T3: 6 }, pinnedSlots: [], moreOpen: false, regenSeen: {}, rerollSeen: {} };
 
 // ---------- helpers ----------
 
@@ -339,8 +339,8 @@ function addBlock(s, ex, tier) {
 
 // Clears what you haven't started from the open session: blocks with nothing logged go, with their sets. A block you've
 // started stays whole (its remaining sets too). Returns the blocks kept.
-function keepStarted(s) {
-  const keep = s.blocks.filter(b => state.sets.some(x => x.blockId === b.id && x.done));
+function keepStarted(s, keepLocked = false) {
+  const keep = s.blocks.filter(b => (keepLocked && b.locked) || state.sets.some(x => x.blockId === b.id && x.done));
   state.sets = state.sets.filter(x => x.sessionId !== s.id || keep.some(b => b.id === x.blockId));
   s.blocks = keep;
   for (const b of keep) if (b.pairOf && !keep.some(x => x.id === b.pairOf)) delete b.pairOf;
@@ -1485,9 +1485,62 @@ function skipField(ci) {
 const morningOpen = () => !!ui.morning || (!Mo.entryFor(state) && ui.morningSkip !== L.dayKey());
 const ciChip = (attr, on, label) => `<label class="chip ${on ? 'on' : ''}"><input type="checkbox" ${attr} ${on ? 'checked' : ''}>${label}</label>`;
 
+// Weekly goal scoreboard right on Today: shows what's left this week and lets you tap goals to pin them into today's mix.
+const GOAL_TIER_ORDER = ['JUMP', 'T1', 'T2', 'TECH', 'T3', 'COND'];
+function openGoalsCard(ci) {
+  const credit = L.creditWeek(state);
+  const daysLeft = L.daysLeftInWeek(state);
+  const owned = B.ownedSlotIds(state);
+  const loc = L.placeOf(state, ci);
+  let done = 0, total = 0;
+  const open = [];
+  for (const sl of state.slots) {
+    if (!L.counted(state, sl) || owned.has(sl.id)) continue;
+    const r = credit.slots.get(sl.id);
+    if (!r) continue;
+    done += r.filled;
+    total += sl.quota;
+    if (r.filled < sl.quota && !r.todayMet) {
+      const ex = L.pickExercise(state, sl.familyId, loc, sl.tier, sl.exerciseId);
+      const label = exOf(sl.exerciseId)?.name ?? famOf(sl.familyId)?.name ?? '?';
+      open.push({ sl, r, label, here: !!ex });
+    }
+  }
+  if (!total) return '';
+  open.sort((a, b) => GOAL_TIER_ORDER.indexOf(a.sl.tier) - GOAL_TIER_ORDER.indexOf(b.sl.tier) || (b.sl.priority || 1) - (a.sl.priority || 1));
+  const pinned = new Set(ui.pinnedSlots || []);
+  const chips = open.map(({ sl, r, label, here }) => {
+    const on = pinned.has(sl.id);
+    return `<button class="chip gchip ${on ? 'on' : ''} ${here ? '' : 'dim'}" data-act="pinGoal" data-id="${esc(sl.id)}" title="${here ? 'Tap to include in today’s workout' : 'Needs gear at another location'}">
+      <span class="tier ${esc(sl.tier)}">${esc(sl.tier)}</span>
+      <span>${esc(label)}</span>
+      <span class="gcnt">${r.filled}/${sl.quota}</span>${on ? ' ✓' : ''}</button>`;
+  }).join('');
+  return `<div class="card goalsboard">
+    <div class="gbhead"><b>Open this week</b><span class="meta">${done}/${total} done · ${daysLeft}d left</span></div>
+    ${open.length ? `<div class="chips">${chips}</div><div class="meta gbhint">${pinned.size ? `${pinned.size} pinned for today · counts toward your mix` : 'Tap goals to include them today'}</div>`
+      : '<div class="meta">All weekly goals hit ✓</div>'}
+  </div>`;
+}
+
+function presetsStrip() {
+  const list = state.mixPresets || [];
+  return `<div class="presets">
+    <div class="chips">${list.map(p => `<button class="chip" data-act="presetLoad" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
+      <button class="chip addchip" data-act="presetSaveOpen">+ Save preset</button>
+      ${list.length ? '<button class="link small" data-act="presetManage">Edit</button>' : ''}</div>
+  </div>`;
+}
+
 function viewCheckin() {
   const ci = ui.ci;
   if (ci.skip?.length && ci.skipDay !== L.dayKey()) { ci.skip = []; delete ci.skipDay; } // a skip is for the day
+  // Drop pinned slots that were deleted or already met today.
+  const credit = L.creditWeek(state);
+  ui.pinnedSlots = (ui.pinnedSlots || []).filter(id => {
+    const r = credit.slots.get(id);
+    return r && r.filled < r.slot.quota && !r.todayMet;
+  });
   const doneToday = state.sessions.filter(s => s.day === L.dayKey() && s.status === 'done');
   const paused = state.sessions.filter(s => s.day === L.dayKey() && s.status === 'paused');
   let h = `<header class="top"><h1>Check in</h1><button class="small" data-act="tomorrowOpen">Plan tomorrow ›</button></header>`;
@@ -1504,23 +1557,36 @@ function viewCheckin() {
     h += `<div class="card muted">Done today · ${sets} sets <button class="link" data-act="sessionContinue" data-id="${esc(last.id)}">Continue</button></div>`;
   }
   if (!lowEnergy()) h += footCard();
+  h += openGoalsCard(ci);
   const where = ci.locationIds?.length ? ci.locationIds : [ci.locationId];
   if (state.locations.length > 1) {
     h += `<div class="field"><label>Where</label><div class="seg">${state.locations.map(l =>
       `<button data-act="ciLoc" data-v="${esc(l.id)}" class="${esc(where.includes(l.id) ? 'on' : '')}">${esc(l.name)}</button>`).join('')}</div></div>`;
   }
+  const pinCount = tier => ui.pinnedSlots.filter(id => L.byId(state.slots, id)?.tier === tier).length;
+  const activeMore = [ci.jumps ? 'Jumps' : '', ci.cond ? 'Cond' : '', ci.condPair ? 'Bike SS' : '', ci.split ? 'Split' : '',
+    ci.intent && ci.intent !== 'auto' ? INTENTS.find(x => x[0] === ci.intent)?.[1] : '', ci.skip?.length ? `Skip ${ci.skip.length}` : ''].filter(Boolean);
   h += `<div class="field"><label>Minutes</label>${seg('minutes', TIMES.map(t => [t, t]), ci.minutes)}</div>
-    ${morningOpen() ? '' : `<div class="field"><label>Energy <span class="hint">1 wrecked · 5 fresh</span></label>${seg('energy', [1, 2, 3, 4, 5].map(n => [n, n]), 6 - ci.fatigue)}</div>`}
-    <div class="field"><label>Sleep <span class="hint">optional</span></label>${seg('sleep', [1, 2, 3, 4, 5].map(n => [n, n]), ci.sleep)}</div>
-    <div class="field"><label>Intent</label>${seg('intent', INTENTS, ci.intent)}</div>
     <div class="field"><label>Lean</label>${seg('lean', LEANS, ci.lean ?? 'either')}</div>
-    <div class="chips extras">${ciChip('data-ci-jumps', ci.jumps, '+ Jumps')}${ciChip('data-ci-cond', ci.cond, '+ Conditioning')}${ciChip('data-ci-condpair', ci.condPair, '+ Bike supersets')}${ciChip('data-ci-split', ci.split, 'Split across the day')}</div>
-    ${skipField(ci)}
-    <button class="primary big" data-act="suggest">Suggest a session</button>
-    <details class="mixer" ${ui.mixOpen ? 'open' : ''} data-mix><summary>Choose the mix</summary>
-      ${['T1', 'T2', 'T3'].map(t => `<div class="row mixrow"><span>${t}</span><div class="stepper small"><button data-act="mixStep" data-t="${esc(t)}" data-d="-1" aria-label="Fewer ${esc(t)}">−</button><span>${ui.mix[t]}</span><button data-act="mixStep" data-t="${esc(t)}" data-d="1" aria-label="More ${esc(t)}">+</button></div></div>`).join('')}
-      <button class="primary" data-act="mixBuild">Build this mix</button></details>
-    <div class="field"><label>Focused workout</label>${focusButtons(L.leanOf(ci))}</div>`;
+    <div class="card mixer open">
+      <div class="gbhead"><b>Build a mix</b><span class="meta">pinned goals count toward totals</span></div>
+      ${['T1', 'T2', 'T3'].map(t => {
+        const pc = pinCount(t);
+        return `<div class="row mixrow"><span><span class="tier ${esc(t)}">${t}</span> ${esc(L.TIER[t].label)}${pc ? ` <span class="meta">(${pc} pinned)</span>` : ''}</span>
+          <div class="stepper small"><button data-act="mixStep" data-t="${esc(t)}" data-d="-1" aria-label="Fewer ${esc(t)}">−</button><span>${ui.mix[t]}</span><button data-act="mixStep" data-t="${esc(t)}" data-d="1" aria-label="More ${esc(t)}">+</button></div></div>`;
+      }).join('')}
+      ${presetsStrip()}
+    </div>
+    <button class="primary big" data-act="mixBuild">Build workout</button>
+    <button class="big quietbtn" data-act="suggest">Suggest a session</button>
+    <details class="moreopts" ${ui.moreOpen ? 'open' : ''} data-moreopts><summary>More options${activeMore.length ? ` · ${esc(activeMore.join(', '))}` : ''}</summary>
+      ${morningOpen() ? '' : `<div class="field"><label>Energy <span class="hint">1 wrecked · 5 fresh</span></label>${seg('energy', [1, 2, 3, 4, 5].map(n => [n, n]), 6 - ci.fatigue)}</div>`}
+      <div class="field"><label>Sleep <span class="hint">optional</span></label>${seg('sleep', [1, 2, 3, 4, 5].map(n => [n, n]), ci.sleep)}</div>
+      <div class="field"><label>Intent</label>${seg('intent', INTENTS, ci.intent)}</div>
+      <div class="chips extras">${ciChip('data-ci-jumps', ci.jumps, '+ Jumps')}${ciChip('data-ci-cond', ci.cond, '+ Conditioning')}${ciChip('data-ci-condpair', ci.condPair, '+ Bike supersets')}${ciChip('data-ci-split', ci.split, 'Split across the day')}</div>
+      ${skipField(ci)}
+      <div class="field"><label>Focused workout</label>${focusButtons(L.leanOf(ci))}</div>
+    </details>`;
   const own = state.plans.filter(p => !p.group);
   if (own.length) {
     h += `<div class="field"><label>Saved plans</label><div class="list">${own.map(p =>
@@ -1760,7 +1826,64 @@ function laterBanner(s) {
     <div class="brow"><button class="small" data-act="laterPlanned">Not yet</button><button class="small" data-act="laterDone">Yes, done</button></div></div>`;
 }
 
+function viewComposer(s) {
+  const loc = L.placeOf(state, s);
+  const est = s.minutes - sessionBudget(s);
+  const hasDone = state.sets.some(x => x.sessionId === s.id && x.done);
+  const bits = [loc?.name, `~${est} min`, L.leanOf(s) ? `${L.leanOf(s)} lean` : null].filter(Boolean);
+  const ordered = [];
+  for (const b of s.blocks) {
+    if (b.pairOf && s.blocks.some(x => x.id === b.pairOf)) continue;
+    ordered.push(b, ...s.blocks.filter(x => x.pairOf === b.id));
+  }
+  const credit = L.creditWeek(state);
+  const hits = [];
+  const seenSlots = new Set();
+  for (const b of ordered) {
+    if (!b.slotId || seenSlots.has(b.slotId)) continue;
+    const r = credit.slots.get(b.slotId);
+    if (r && L.counted(state, r.slot) && r.filled < r.slot.quota && !r.todayMet) {
+      seenSlots.add(b.slotId);
+      hits.push(`${b.tier} ${exOf(r.slot.exerciseId)?.name ?? famOf(r.slot.familyId)?.name ?? ''}`);
+    }
+  }
+  const unlockedCount = s.blocks.filter(b => !b.locked && !state.sets.some(x => x.blockId === b.id && x.done)).length;
+  const rows = ordered.map(b => {
+    const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
+    if (!ex || !sc) return '';
+    const started = state.sets.some(x => x.blockId === b.id && x.done);
+    const goalTag = b.slotId && seenSlots.has(b.slotId) ? ' · Goal' : '';
+    const pairTag = b.pairOf ? ' · ↔' : '';
+    const doneTag = started ? ' · ✓ started' : '';
+    return `<div class="crow ${b.pairOf ? 'paired' : ''} ${b.locked || started ? 'locked' : ''}">
+      <button class="tier ${esc(b.tier)}" data-act="tierEdit" data-b="${esc(b.id)}" aria-label="Change tier">${esc(b.tier)}</button>
+      <button class="cmain" data-act="rerollBlock" data-b="${esc(b.id)}">
+        <span class="cname">${esc(ex.name)}</span>
+        <span class="meta">${esc(sc.name)} · ~${round(L.setsMinutes(state, b, s.blocks))}m${goalTag}${pairTag}${doneTag}</span>
+      </button>
+      <button class="small quiet cscheme" data-act="swapScheme" data-b="${esc(b.id)}" aria-label="Change scheme">${esc(sc.name)} ▾</button>
+      ${started ? '' : `<button class="icon clock ${b.locked ? 'on' : ''}" data-act="lockBlock" data-b="${esc(b.id)}" aria-label="${b.locked ? 'Unlock' : 'Lock'} ${esc(ex.name)}" title="${b.locked ? 'Locked on regenerate' : 'Lock on regenerate'}">${b.locked ? '📌' : '○'}</button>`}
+      <button class="icon cremove" data-act="removeBlock" data-b="${esc(b.id)}" aria-label="Remove ${esc(ex.name)}">✕</button>
+    </div>`;
+  }).join('');
+  return `<header class="top sub">
+      <button class="back" data-act="${hasDone ? 'startWorkout' : 'recheck'}">${hasDone ? '‹ Workout' : '‹ Back'}</button>
+      ${['suggested', 'swapped', 'focus'].includes(s.source) ? `<button class="small" data-act="regen">↻ ${unlockedCount < s.blocks.length ? 'Regen unlocked' : 'Regenerate'}</button>` : ''}
+    </header>
+    <div class="chead"><h1>Review workout</h1><div class="sub">${esc(bits.join(' · '))}</div>
+      ${hits.length ? `<div class="sub chits">Weekly goals: ${esc(hits.join(' · '))}</div>` : ''}</div>
+    <div class="card flush composer-list">${rows || '<p class="muted pad">No exercises yet. Tap + Add exercise below.</p>'}</div>
+    <div class="brow ctools">
+      <button data-act="addEx">+ Exercise</button>
+      <button data-act="mobPick" data-mode="workout">+ Mobility</button>
+      ${s.mix && !hasDone ? '<button data-act="presetSaveFromSession">Save preset</button>' : ''}
+    </div>
+    <p class="meta chint">Tap any exercise to replace or search · Tap ○ to lock before regenerating</p>
+    <button class="primary big cstart" data-act="startWorkout">${hasDone ? 'Resume workout' : 'Start workout'}</button>`;
+}
+
 function viewSession(s) {
+  if (s.composing) return viewComposer(s);
   const loc = L.placeOf(state, s);
   const credit = L.creditWeek(state);
   const est = s.minutes - sessionBudget(s);
@@ -1772,7 +1895,7 @@ function viewSession(s) {
   let h = `<header class="top"><div><h1>Today</h1><div class="sub">${esc(bits.join(' · '))}</div>
     ${s.skip?.length ? `<div class="sub">Skipping ${esc(s.skip.map(id => famOf(id)?.name).filter(Boolean).join(', '))}</div>` : ''}
     ${ready ? `<div class="sub ready">${esc(ready)}</div>` : ''}${burst ? '<div class="sub">Tick each set as you finish it to learn your pace.</div>' : ''}</div>
-    <div class="hbtns">${hrPill()}<button class="small" data-act="moreTime">+ Time</button></div></header>`;
+    <div class="hbtns">${hrPill()}<button class="small" data-act="editOutline">Outline</button><button class="small" data-act="moreTime">+ Time</button></div></header>`;
   h += laterBanner(s);
   if (s.blockRun) h += `<div class="banner program">${esc(s.programLabel ?? 'Program')}${s.deload ? ' · deload' : ''}</div>`;
   if (s.painSwap?.length) h += `<div class="card muted">No jumps today (${esc(s.painSwap.join(', '))}): isometric holds instead.</div>`;
@@ -2822,7 +2945,7 @@ function settingsYou() {
     <div class="menu">${frow('Power work on low-energy days', switchIn('settings.recovery.powerWhenTired', st.recovery?.powerWhenTired !== false), 'off: technique work instead')}
       ${frow('Rest what you trained yesterday', switchIn('settings.recovery.t1AfterT1', st.recovery?.t1AfterT1), 'alternate upper and lower days')}
       ${frow('T3 as areas', `<input type="checkbox" class="switch" data-bind="settings.t3Areas" data-type="bool" data-rerender ${st.t3Areas ? 'checked' : ''}>`, 'no weekly counts: picked to suit the day')}
-      ${frow('Learn from my swaps', switchIn('settings.learnTaste', st.learnTaste !== false))}
+      ${frow('Learn from my swaps', switchIn('settings.learnTaste', st.learnTaste === true), 'off by default: picks stay predictable')}
       <button class="menurow" data-act="tasteForget"><span class="grow"><span class="name">Forget what it learned</span>
         ${st.tasteSince ? `<span class="meta">since ${esc(new Date(st.tasteSince).toLocaleDateString())}</span>` : ''}</span></button></div>
     <div class="label">Pace</div>
@@ -3342,7 +3465,7 @@ function renderSheet() {
   U.sheetShown(s?.type ?? null);
   if (!s) { sheetEl.hidden = true; sheetEl.innerHTML = ''; return; }
   const body = { bulkMove: sheetBulkMove, footProgress: sheetFootProgress, workoutDone: sheetWorkoutDone, swapEx: sheetSwapEx, reroll: sheetReroll, swapScheme: sheetSwapScheme, plans: sheetPlans, quickAdd: sheetQuickAdd, editEx: sheetEditEx, rest: sheetRest,
-    confirm: sheetConfirm, backupText: sheetBackupText, reviewText: sheetReviewText, pasteImport: sheetPasteImport,
+    confirm: sheetConfirm, backupText: sheetBackupText, reviewText: sheetReviewText, pasteImport: sheetPasteImport, presetSave: sheetPresetSave, presetManage: sheetPresetManage,
     addEx: sheetAddEx, category: sheetCategory, max: sheetMax, tier: sheetTier, goal: sheetGoal, scheme: sheetScheme, pair: sheetPair, finishAsk: sheetFinishAsk, moreTime: sheetMoreTime, mobPick: sheetMobPick, mobEx: sheetMobEx, exHist: sheetExHist, cloudAsk: sheetCloudAsk }[s.type](s);
   sheetEl.innerHTML = `<div class="panel"><button class="close" data-act="sheetClose" aria-label="Close">✕</button>${body}</div>`;
   sheetEl.hidden = false;
@@ -3510,16 +3633,52 @@ function sheetReroll(sh) {
   const { s, b } = findBlock(sh.blockId);
   const cur = exOf(b.exerciseId);
   const loc = L.placeOf(state, s);
-  const opts = L.rerollOptions(state, s, b, { limit: 8 });
-  const row = ({ exercise: a, scheme: sc, lastAt, usual, relation }) => {
-    const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? fmtAgo(lastAt) : ''].filter(Boolean);
-    return `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}" data-sc="${esc(sc.id)}">
+  const q = (sh.q || '').trim().toLowerCase();
+  let list = '';
+  if (q) {
+    const matches = state.exercises.filter(e => !e.archived && e.id !== cur.id && L.isAvailable(e, loc)
+      && (e.name.toLowerCase().includes(q) || famOf(e.familyId)?.name.toLowerCase().includes(q)))
+      .sort((a, b) => a.rank - b.rank);
+    list = matches.map(a => `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}">
       <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
-      <span class="meta">${esc(bits.join(' · '))}</span></button>`;
-  };
+      <span class="meta">${esc(famOf(a.familyId)?.name ?? '')}</span></button>`).join('') || '<p class="muted">No matches here.</p>';
+  } else {
+    const opts = L.rerollOptions(state, s, b, { limit: 8 });
+    const row = ({ exercise: a, scheme: sc, lastAt, usual, relation }) => {
+      const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? fmtAgo(lastAt) : ''].filter(Boolean);
+      return `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}" data-sc="${esc(sc.id)}">
+        <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
+        <span class="meta">${esc(bits.join(' · '))}</span></button>`;
+    };
+    list = opts.map(row).join('') || '<p class="muted">No other compatible exercises fit here.</p>';
+  }
   return `<h3>Replace ${esc(cur.name)}</h3><div class="meta">${esc(b.tier)} · ${esc(loc?.name)}</div>
-    <div class="list">${opts.map(row).join('') || '<p class="muted">No other compatible exercises fit here.</p>'}
-    <button class="row add" data-act="swapAny">Search all exercises ›</button></div>`;
+    <input class="search" id="sheetq" data-sheetq value="${esc(sh.q || '')}" placeholder="Search any exercise" autocomplete="off">
+    <div class="list">${list}
+    <button class="row add" data-act="swapAny">Browse all exercises ›</button></div>`;
+}
+
+function sheetPresetSave(sh) {
+  const p = sh.draft;
+  const parts = ['T1', 'T2', 'T3'].filter(t => p.mix[t] > 0).map(t => `${p.mix[t]} ${t}`);
+  if (p.pinnedSlots?.length) parts.push(`${p.pinnedSlots.length} pinned goal${p.pinnedSlots.length === 1 ? '' : 's'}`);
+  if (p.lean && p.lean !== 'either') parts.push(`${p.lean} lean`);
+  parts.push(`${p.minutes}m`);
+  return `<h3>Save mix preset</h3>
+    <p class="meta">${esc(parts.join(' · '))}</p>
+    <div class="field"><label>Name</label><input id="preset-name" value="${esc(p.name || '')}" placeholder="e.g. Monday power"></div>
+    <div class="actions"><button class="primary" data-act="presetSaveDo">Save preset</button></div>`;
+}
+
+function sheetPresetManage() {
+  const list = state.mixPresets || [];
+  return `<h3>Saved mix presets</h3>
+    <div class="list">${list.map(p => {
+      const parts = ['T1', 'T2', 'T3'].filter(t => p.mix?.[t] > 0).map(t => `${p.mix[t]} ${t}`);
+      if (p.pinnedSlots?.length) parts.push(`${p.pinnedSlots.length} pinned`);
+      return `<div class="row"><span><b>${esc(p.name)}</b><br><span class="meta">${esc(parts.join(' · '))}</span></span>
+        <button class="small danger" data-act="presetDel" data-id="${esc(p.id)}">Delete</button></div>`;
+    }).join('') || '<p class="muted">No saved presets yet.</p>'}</div>`;
 }
 
 function sheetSwapEx(sh) {
@@ -4003,6 +4162,7 @@ function swapTo(exerciseId) {
   b.swaps.push({ type: 'exercise', from: b.exerciseId, to: exerciseId, reason: ui.sheet.reason, at: Date.now() });
   b.exerciseId = exerciseId;
   b.slotId = slotIdFor(exerciseId, b.tier); // the goal the new exercise counts toward, not the old one's
+  b.locked = true;
   if (s.source === 'suggested') s.source = 'swapped';
   genSets(s, b);
   ui.sheet = null;
@@ -4132,7 +4292,7 @@ const actions = {
   ciSkip: d => {
     const on = new Set(ui.ci.skip || []);
     if (on.has(d.v)) on.delete(d.v); else on.add(d.v);
-    ui.ci.skip = [...on]; ui.ci.skipDay = L.dayKey(); ui.skipOpen = true;
+    ui.ci.skip = [...on]; ui.ci.skipDay = L.dayKey(); ui.skipOpen = true; ui.moreOpen = true;
     render();
   },
   // Locations: tap to add or remove one; at least one stays. The first picked is the main one.
@@ -4152,9 +4312,89 @@ const actions = {
     render();
   },
 
+  pinGoal: d => {
+    const id = d.id;
+    const list = ui.pinnedSlots ?? (ui.pinnedSlots = []);
+    const i = list.indexOf(id);
+    if (i >= 0) list.splice(i, 1);
+    else {
+      list.push(id);
+      const sl = L.byId(state.slots, id);
+      if (sl && ['T1', 'T2', 'T3'].includes(sl.tier)) {
+        const pinnedInTier = list.filter(sid => L.byId(state.slots, sid)?.tier === sl.tier).length;
+        if (ui.mix[sl.tier] < pinnedInTier) ui.mix[sl.tier] = pinnedInTier;
+      }
+    }
+    render();
+  },
+
+  presetLoad: d => {
+    const p = (state.mixPresets || []).find(x => x.id === d.id);
+    if (!p) return;
+    if (p.mix) ui.mix = { T1: p.mix.T1 || 0, T2: p.mix.T2 || 0, T3: p.mix.T3 || 0 };
+    if (p.lean) ui.ci.lean = p.lean;
+    if (p.minutes) ui.ci.minutes = p.minutes;
+    ui.ci.jumps = !!p.jumps;
+    ui.ci.cond = !!p.cond;
+    ui.pinnedSlots = [...(p.pinnedSlots || [])].filter(id => state.slots.some(sl => sl.id === id));
+    render();
+    toast(`Loaded "${p.name}"`);
+  },
+  presetSaveOpen: () => {
+    const lean = ui.ci.lean && ui.ci.lean !== 'either' ? `${ui.ci.lean[0].toUpperCase()}${ui.ci.lean.slice(1)} ` : '';
+    const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date().getDay()];
+    openSheet({ type: 'presetSave', draft: { name: `${day} ${lean}mix`.trim(), mix: { ...ui.mix }, lean: ui.ci.lean ?? 'either', minutes: ui.ci.minutes, jumps: !!ui.ci.jumps, cond: !!ui.ci.cond, pinnedSlots: [...(ui.pinnedSlots || [])] } });
+  },
+  presetSaveFromSession: () => {
+    const s = currentSession();
+    if (!s) return;
+    const pinnedSlots = s.blocks.filter(b => b.locked && b.slotId).map(b => b.slotId);
+    const mix = s.mix ? { ...s.mix } : { T1: s.blocks.filter(b => b.tier === 'T1').length, T2: s.blocks.filter(b => b.tier === 'T2').length, T3: s.blocks.filter(b => b.tier === 'T3').length };
+    const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date().getDay()];
+    openSheet({ type: 'presetSave', draft: { name: `${day} mix`, mix, lean: s.lean ?? 'either', minutes: s.minutes, jumps: !!s.jumps || s.blocks.some(b => b.tier === 'JUMP'), cond: !!s.cond || s.blocks.some(b => b.tier === 'COND'), pinnedSlots } });
+  },
+  presetSaveDo: () => {
+    const name = (sheetEl.querySelector('#preset-name')?.value ?? '').trim();
+    if (!name) return toast('Give this preset a name');
+    const d = ui.sheet.draft;
+    state.mixPresets ??= [];
+    const existing = state.mixPresets.find(x => x.name.toLowerCase() === name.toLowerCase());
+    const entry = { id: existing?.id ?? L.uid(), name, mix: { ...d.mix }, lean: d.lean ?? 'either', minutes: d.minutes, jumps: !!d.jumps, cond: !!d.cond, pinnedSlots: [...(d.pinnedSlots || [])] };
+    if (existing) Object.assign(existing, entry);
+    else state.mixPresets.push(entry);
+    ui.sheet = null;
+    save(); render();
+    toast(`Saved preset "${name}"`);
+  },
+  presetManage: () => openSheet({ type: 'presetManage' }),
+  presetDel: d => {
+    state.mixPresets = (state.mixPresets || []).filter(x => x.id !== d.id);
+    save(); renderSheet(); render();
+    toast('Preset deleted');
+  },
+
+  startWorkout: () => {
+    const s = currentSession();
+    if (!s) return;
+    delete s.composing;
+    save(); render(); window.scrollTo(0, 0);
+  },
+  editOutline: () => {
+    const s = currentSession();
+    if (!s) return;
+    s.composing = true;
+    save(); render(); window.scrollTo(0, 0);
+  },
+  lockBlock: d => {
+    const { s, b } = findBlock(d.b);
+    if (!s || !b) return;
+    b.locked = !b.locked;
+    save(); render();
+  },
+
   suggest: () => {
     const res = L.buildSuggestion(state, ui.ci);
-    const s = createSession(res.blocks, 'suggested', { why: whyRows(res), ready: res.ready, goalMinutes: res.goalMinutes, focusNotes: res.notes });
+    const s = createSession(res.blocks, 'suggested', { composing: true, why: whyRows(res), ready: res.ready, goalMinutes: res.goalMinutes, focusNotes: res.notes });
     if (res.pain) { addReliefHolds(s, res.pain); save(); }
     render(); window.scrollTo(0, 0);
   },
@@ -4177,7 +4417,7 @@ const actions = {
       delete s.mix; // it's a focused workout now, so Regenerate rebuilds it as one
       save();
     } else {
-      s = createSession(res.blocks, 'focus', extra);
+      s = createSession(res.blocks, 'focus', { ...extra, composing: true });
     }
     render(); window.scrollTo(0, 0);
     if (!res.blocks.length) toast('Nothing fits here. Try another location or more time.');
@@ -4186,32 +4426,31 @@ const actions = {
   mixStep: d => {
     const max = { T1: 3, T2: 6, T3: 14 }[d.t];
     ui.mix[d.t] = Math.max(0, Math.min(max, ui.mix[d.t] + Number(d.d)));
-    ui.mixOpen = true;
     render();
   },
   mixBuild: () => {
     const mix = { ...ui.mix };
+    const pinnedSlots = [...(ui.pinnedSlots || [])];
     state.settings.lastMix = { ...mix };
-    const res = L.buildMix(state, ui.ci, mix);
-    createSession(res.blocks, 'suggested', { mix, ready: res.ready, focusNotes: res.notes });
-    ui.mixOpen = false;
+    const res = L.buildMix(state, ui.ci, mix, Date.now(), { pinnedSlots });
+    createSession(res.blocks, 'suggested', { composing: true, mix, pinnedSlots, ready: res.ready, focusNotes: res.notes });
     render(); window.scrollTo(0, 0);
     if (!res.blocks.length) toast('Nothing fits here. Try another location or more time.');
   },
 
-  // Another take on the same check-in: unstarted blocks are rebuilt avoiding the exercises and families just shown;
-  // started blocks stay. Cycles cleanly through available options before wrapping around.
+  // Another take on the same check-in: unlocked unstarted blocks are rebuilt avoiding the exercises and families
+  // just shown; started and locked blocks stay put. Cycles cleanly through available options before wrapping around.
   regen: () => {
     const s = currentSession();
     if (!s || !['suggested', 'swapped', 'focus'].includes(s.source)) return;
-    const started = new Set(s.blocks.filter(b => state.sets.some(x => x.blockId === b.id && x.done)).map(b => b.id));
-    const prevBlocks = s.blocks.filter(b => !started.has(b.id));
+    const keptIds = new Set(s.blocks.filter(b => b.locked || state.sets.some(x => x.blockId === b.id && x.done)).map(b => b.id));
+    const prevBlocks = s.blocks.filter(b => !keptIds.has(b.id));
     const prevEx = prevBlocks.map(b => b.exerciseId);
     const prevFam = [...new Set(prevBlocks.map(b => exOf(b.exerciseId)?.familyId).filter(Boolean))];
     const before = prevEx.join();
     const seen = ui.regenSeen[s.id] ?? (ui.regenSeen[s.id] = new Set());
     for (const id of prevEx) seen.add(id);
-    const keep = keepStarted(s);
+    const keep = keepStarted(s, true);
     s.variant = (s.variant || 0) + 1;
     s.source = s.focusRegion ? 'focus' : 'suggested';
     const ci = { ...s, minutes: sessionBudget(s) };
@@ -4238,7 +4477,7 @@ const actions = {
     }
     save(); render(); window.scrollTo(0, 0);
     const after = res.blocks.map(b => b.exerciseId).join();
-    toast(after === before ? 'Nothing else fits here' : wrapped ? 'Back to the top — cycled through options' : 'New take on today');
+    toast(after === before ? (keptIds.size === s.blocks.length ? 'All blocks are locked' : 'Nothing else fits here') : wrapped ? 'Back to the top — cycled through options' : 'New take on today');
   },
 
   startPlan: d => {
@@ -4341,7 +4580,7 @@ const actions = {
 
   swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'fam', q: '', reason: null }),
   swapScope: d => { ui.sheet.scope = d.v; renderSheet(); },
-  rerollBlock: d => openSheet({ type: 'reroll', blockId: d.b }),
+  rerollBlock: d => openSheet({ type: 'reroll', blockId: d.b, q: '' }),
   rerollPick: d => {
     const { s, b } = findBlock(ui.sheet?.blockId);
     const ex = exOf(d.id);
@@ -4350,6 +4589,7 @@ const actions = {
     b.exerciseId = ex.id;
     if (d.sc && schOf(d.sc)) b.schemeId = d.sc;
     b.slotId = slotIdFor(ex.id, b.tier);
+    b.locked = true;
     if (s.source === 'suggested') s.source = 'swapped';
     genSets(s, b);
     ui.sheet = null;
@@ -5955,7 +6195,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('toggle', e => {
   if (e.target.hasAttribute?.('data-why')) ui.whyOpen = e.target.open;
   if (e.target.hasAttribute?.('data-ivmore')) ui.ivMore = e.target.open;
-  if (e.target.hasAttribute?.('data-mix')) ui.mixOpen = e.target.open;
+  if (e.target.hasAttribute?.('data-moreopts')) ui.moreOpen = e.target.open;
   if (e.target.hasAttribute?.('data-skip')) ui.skipOpen = e.target.open;
 }, true);
 

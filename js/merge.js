@@ -51,7 +51,7 @@ export function mergeStringSet(base, local, remote) {
   return out;
 }
 
-const ARRAYS = ['sessions', 'sets', 'exercises', 'families', 'slots', 'schemes', 'plans', 'locations', 'reviews', 'blocks'];
+const ARRAYS = ['sessions', 'sets', 'exercises', 'families', 'slots', 'schemes', 'plans', 'locations', 'reviews', 'blocks', 'mixPresets'];
 const OBJECTS = ['settings', 'tiers', 'programs', 'imports', 'intervals'];
 const MOBILITY_ARRAYS = ['exercises', 'routines', 'sessions'];
 

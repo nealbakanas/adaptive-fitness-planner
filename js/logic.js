@@ -1220,6 +1220,7 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
     if (isStrength(s.tier)) patLast.set(pattern(e), Math.max(patLast.get(pattern(e)) ?? 0, s.loggedAt));
     if (s.tier === 'T1') patLastT1.set(pattern(e), Math.max(patLastT1.get(pattern(e)) ?? 0, s.loggedAt));
   }
+  const ever = e => exLast.has(e.id);
   const lately = e => (exLast.get(e.id) ?? 0) >= t - 182 * DAY; // something you actually do
   const isDefault = e => byId(state.families, e.familyId)?.defaultExerciseId === e.id;
   const usable = e => !e.archived && !famUsed.has(e.familyId) && isAvailable(e, loc);
@@ -1321,8 +1322,9 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
         if (tier === 'T2') {
           if (t2Chosen.has(e.id)) s += 1.5;
           if (goalFamilies.has(e.familyId)) s += 1.2;
-          if (t1Lifts.has(e.id)) s -= 2.2;
+          if (t1Lifts.has(e.id)) s -= 2.5;
         }
+        if (repeatOk && ever(e)) s += 1.2;
         if (lately(e)) s += 0.5;
         if (estimatedMax(state, e.id) != null) s += 0.4;
         if (isDefault(e)) s += 0.3;
@@ -1353,7 +1355,7 @@ function libraryKit(state, ci, t, minutes, excludeFamilies, present = [], taken 
         const at = exLast.get(x.id);
         return at == null ? 0.4 : Math.min(1.2, Math.max(0, (t - at) / (28 * DAY)) * 1.2);
       };
-      const score = x => staleness(x) + (lately(x) ? 1.0 : 0) + tv(x) * 0.4 - (avoidEx.has(x.id) ? 14 : 0) - (avoidFam.has(x.familyId) ? 8 : 0);
+      const score = x => staleness(x) + (ever(x) ? 0.8 : 0) + (lately(x) ? 1.0 : 0) + tv(x) * 0.4 - (avoidEx.has(x.id) ? 14 : 0) - (avoidFam.has(x.familyId) ? 8 : 0);
       const scored = c.map(x => ({ x, s: score(x) })).sort((a, b) => b.s - a.s || a.x.rank - b.x.rank);
       if (variant && !avoidEx.size && !avoidFam.size) {
         return scored[(variant * 2 + k.blocks.length) % Math.min(scored.length, 6)].x;
@@ -1469,22 +1471,46 @@ function buildFocusIn(state, ci, { region, explosive = false, accessoriesOnly = 
   return { blocks: k.blocks, notes: k.notes, minutesUsed: Math.round(blocksMinutes(state, k.blocks)), ready: readinessSummary(state, ci, t) };
 }
 
-// A workout with the counts you ask for: `mix` = { T1, T2, T3 } blocks. Open goals fill each tier first (for the half you
-// lean toward), then the library does, with soft scoring so Regenerate and combinations like lunges + squats work freely.
-// The counts are what you asked for, so nothing tops up beyond them; only a T3 that doesn't fit the time is dropped.
+// A workout with the counts you ask for: `mix` = { T1, T2, T3 } blocks. Pinned goals (`pinnedSlots`) go in first and
+// count toward the mix totals; untapped open goals remain eligible for auto-fill, then the library fills the rest
+// (preferring exercises you actually do). Only library picks that don't fit the time are dropped.
 export const buildMix = (state, ci, asked, t = Date.now(), opts = {}) => withTaste(state, t, ci, () => buildMixIn(state, ci, asked, t, skipping(ci, opts)));
-function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks = [], avoidExercises = [], avoidFamilies = [] } = {}) {
+function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks = [], avoidExercises = [], avoidFamilies = [], pinnedSlots = [] } = {}) {
+  const loc = placeOf(state, ci);
   const lean = leanOf(ci);
   const avoidEx = new Set(avoidExercises), avoidFam = new Set(avoidFamilies);
-  // Regenerating a mix you've started: blocks you've logged count toward it.
+  // Regenerating a mix with started/locked blocks: those count toward the requested mix totals.
   const mix = Object.fromEntries(['T1', 'T2', 'T3'].map(tier => [tier, Math.max(0, (asked[tier] || 0) - sessionBlocks.filter(b => b.tier === tier).length)]));
   const scored = scoreSlots(state, ci, t);
   const blocks = [], notes = [];
   const famUsed = new Set(excludeFamilies);
+  const takenIds = new Set(sessionBlocks.map(b => b.exerciseId));
   let budget = ci.minutes;
+  // 1. Pinned weekly goals first (locked so Regenerate keeps them, and counting toward mix totals).
+  for (const slotId of pinnedSlots) {
+    const sl = byId(state.slots, slotId);
+    if (!sl || famUsed.has(sl.familyId)) continue;
+    let ex = pickExercise(state, sl.familyId, loc, sl.tier, sl.exerciseId);
+    if (!ex) {
+      const mems = familyMembers(state, sl.familyId).filter(e => !e.archived && isAvailable(e, loc));
+      ex = (sl.exerciseId ? mems.find(e => e.id === sl.exerciseId) : mems[0]) ?? null;
+    }
+    if (!ex || takenIds.has(ex.id)) continue;
+    const dose = slotDose(state, sl);
+    const sc = pickScheme(state, sl.tier, ex, schemeRoom(state, sl.tier, budget, ex.id), ci, dose)
+      || schemeOptions(state, sl.tier).filter(x => !x.manualOnly && !overRepCap(ex, x)).sort((a, b) => a.minutes - b.minutes)[0];
+    if (!sc) continue;
+    const t3SoFar = blocks.filter(b => b.tier === 'T3').length;
+    blocks.push({ id: uid(), tier: sl.tier, slotId: sl.id, exerciseId: ex.id, schemeId: sc.id, swaps: [], locked: true });
+    famUsed.add(sl.familyId);
+    takenIds.add(ex.id);
+    budget -= pickCost(state, sl.tier, ex, sc, sl.tier === 'T3' && t3SoFar % 2 === 1);
+    notes.push(`${sl.tier} ${ex.name}: pinned goal`);
+  }
+  // 2. Untapped open goals remain eligible to fill remaining mix slots.
   const other = lean && (lean === 'upper' ? 'lower' : 'upper');
   for (const tier of ['T1', 'T2', 'T3']) {
-    let n = 0;
+    let n = blocks.filter(b => b.tier === tier).length;
     let cands = scored.filter(x => x.slot.tier === tier);
     if (ci.variant && !avoidEx.size && !avoidFam.size) {
       const ready = cands.filter(x => !x.waits);
@@ -1497,11 +1523,12 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
       if (c.waits || famUsed.has(c.slot.familyId) || (other && bodyRegion(state, c.exercise) === other)) continue;
       if (avoidFam.has(c.slot.familyId) || avoidEx.has(c.exercise.id)) continue;
       const exercise = tier === 'T3' ? variedAccessory(state, ci, c, avoidEx) : c.exercise;
-      if (avoidEx.has(exercise.id)) continue;
+      if (avoidEx.has(exercise.id) || takenIds.has(exercise.id)) continue;
       const sc = pickScheme(state, tier, exercise, schemeRoom(state, tier, budget, exercise.id), ci, slotDose(state, c.slot));
       if (!sc) continue;
       blocks.push({ id: uid(), tier, slotId: c.slot.id, exerciseId: exercise.id, schemeId: sc.id, swaps: [] });
       famUsed.add(c.slot.familyId);
+      takenIds.add(exercise.id);
       budget -= pickCost(state, tier, exercise, sc, tier === 'T3' && n % 2 === 1);
       notes.push(`${tier} ${exercise.name}: open goal`);
       n++;
@@ -1513,7 +1540,7 @@ function buildMixIn(state, ci, asked, t, { excludeFamilies = [], sessionBlocks =
   const all = [...sessionBlocks, ...blocks];
   const k = libraryKit(state, ci, t, ci.minutes - blocksMinutes(state, blocks), [...famUsed], all.filter(strengthBlock).map(b => b.exerciseId), all.map(b => b.exerciseId), { avoidExercises, avoidFamilies });
   const have = tier => blocks.filter(b => b.tier === tier).length;
-  addRequested(state, ci, k, sessionBlocks);
+  addRequested(state, ci, k, all);
   const halves = ownHalves(state, t, lean ? [FOCUS_MAIN[lean]] : [[...FOCUS_MAIN.upper, ...FOCUS_MAIN.lower]]);
   for (const tier of ['T1', 'T2']) {
     while (have(tier) + k.count(tier) < (mix[tier] || 0) && k.budget >= 10
