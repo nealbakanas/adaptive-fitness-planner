@@ -228,8 +228,10 @@ function genSets(session, block) {
   const done = blockSets(block).length;
   const load = L.targetLoad(state, ex, block.tier, sc, session.checkinAt);
   for (let i = done; i < sc.sets; i++) {
-    const st = newSet(session, block, ex, sc, load);
-    if (sc.ramp && st.reps != null) st.reps = sc.reps + i * sc.ramp; // a ladder: more each round
+    const setLoad = sc.loadPct?.length ? L.waveSetLoad(state, ex, block.tier, sc, i, session.checkinAt) : load;
+    const st = newSet(session, block, ex, sc, setLoad);
+    if (sc.wave?.length && st.reps != null) st.reps = sc.wave[i] ?? sc.reps; // wave/build-up reps per set
+    else if (sc.ramp && st.reps != null) st.reps = sc.reps + i * sc.ramp; // a ladder: more each round
     state.sets.push(st);
   }
   // AMRAP last set: on by default for a lift you did it on last time at this tier.
@@ -3722,8 +3724,10 @@ function sheetSwapScheme(sh) {
   const time = sc => round(L.setsMinutes(state, b, s.blocks, sc));
   return `<h3>Scheme for ${esc(ex.name)}</h3><div class="meta">${esc(b.tier)} · ${round(budget)} min left</div>
     <div class="list">${L.schemeOptions(state, b.tier).map(sc => {
-      const load = L.targetLoad(state, ex, b.tier, sc, s.checkinAt);
-      const bits = [`${time(sc)} min`, `${L.schemeReps(sc)} ${L.repUnit(b.tier)}`, load != null ? `${ex.bodyweight ? 'BW+' : ''}${load} ${unit()}` : '',
+      const topLoad = sc.loadPct?.length ? L.waveSetLoad(state, ex, b.tier, sc, sc.loadPct.length - 1, s.checkinAt) : null;
+      const load = sc.loadPct?.length ? topLoad : L.targetLoad(state, ex, b.tier, sc, s.checkinAt);
+      const loadText = load != null ? `${ex.bodyweight ? 'BW+' : ''}${sc.loadPct?.length ? 'up to ' : ''}${load} ${unit()}` : '';
+      const bits = [`${time(sc)} min`, `${L.schemeReps(sc)} ${L.repUnit(b.tier)}`, loadText,
         L.doseFit(state, b.tier, sc, L.slotDose(state, L.byId(state.slots, b.slotId), b.tier)) ? '✓ goal' : '', time(sc) > budget ? 'over time' : '',
         L.overRepCap(ex, sc) ? 'too many reps' : ''].filter(Boolean);
       const dim = time(sc) > budget || L.overRepCap(ex, sc);

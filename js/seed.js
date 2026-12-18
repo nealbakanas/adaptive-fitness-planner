@@ -58,6 +58,14 @@ export const JUMP_SCHEMES = [jsc(4, 3, 5), jsc(5, 3, 6), jsc(6, 3, 7), jsc(3, 5,
 // Conditioning (the COND tier): calories on the Assault bike, as EMOM workouts. Sets are rounds, reps are calories,
 // `emom` the seconds each round has (work, then the rest of the interval), `ramp` the calories added each round.
 // Counted in calories per session. Only in a workout when you turn on Add conditioning. Also added by the v23 upgrade.
+export const WAVE_SCHEMES = [
+  { id: 's-w-321', name: 'Wave 3-2-1', sets: 3, reps: 3, restSec: 120, minutes: 8, tiers: ['T1', 'T2', 'TECH'], wave: [3, 2, 1], loadPct: [0.75, 0.85, 0.92] },
+  { id: 's-w-321x2', name: 'Wave 3-2-1 ×2', sets: 6, reps: 3, restSec: 120, minutes: 14, tiers: ['T1', 'T2'], wave: [3, 2, 1, 3, 2, 1], loadPct: [0.75, 0.82, 0.88, 0.78, 0.86, 0.93] },
+  { id: 's-w-2s', name: 'Build 6×2', sets: 6, reps: 2, restSec: 90, minutes: 11, tiers: ['T1', 'T2', 'TECH'], wave: [2, 2, 2, 2, 2, 2], loadPct: [0.68, 0.73, 0.78, 0.82, 0.86, 0.90] },
+  { id: 's-w-3s', name: 'Build 5×3', sets: 5, reps: 3, restSec: 90, minutes: 10, tiers: ['T1', 'T2', 'TECH'], wave: [3, 3, 3, 3, 3], loadPct: [0.65, 0.70, 0.75, 0.80, 0.85] },
+  { id: 's-w-1s', name: 'Build 8×1', sets: 8, reps: 1, restSec: 90, minutes: 13, tiers: ['T1', 'T2'], wave: [1, 1, 1, 1, 1, 1, 1, 1], loadPct: [0.70, 0.75, 0.80, 0.84, 0.88, 0.91, 0.94, 0.96] },
+];
+
 export const COND_TIER = { repMin: 90, repMax: 400, setMin: 8, intMin: null, intMax: null }; // 90 calories, or 8 rounds
 const csc = (id, name, sets, reps, emom, minutes, more = {}) => ({ id, name, sets, reps, restSec: 0, emom, minutes, tiers: ['COND'], ...more });
 export const COND_SCHEMES = [
@@ -207,6 +215,8 @@ export function seed() {
     // Jumps, counted in contacts: short sets so every one is fast, on about a minute's rest.
     ...JUMP_SCHEMES,
     ...COND_SCHEMES,
+    // Wave and build-up schemes (building doubles, triples, singles, 3-2-1 waves) for Olympic and heavy lifts.
+    ...WAVE_SCHEMES,
   ];
 
   const slots = [
@@ -229,7 +239,7 @@ export function seed() {
   ];
 
   const s = splitCategories({
-    version: 38,
+    version: 39,
     savedAt: null, // when this data was last saved (store.js save()); compared with the IndexedDB copy
     settings: {
       weekStartDay: 1, // Monday

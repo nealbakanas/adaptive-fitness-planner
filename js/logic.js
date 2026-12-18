@@ -39,8 +39,8 @@ const BUILD_ORDER = ['COND', 'T1', 'JUMP', 'T2', 'TECH', 'T3'];
 export const CONDITIONING_FAMILY = 'fam-cond';
 export const isConditioning = (state, ex) => !!ex && (ex.familyId === CONDITIONING_FAMILY || state.slots.some(sl => sl.tier === 'COND' && sl.familyId === ex.familyId));
 export const conditioningFamily = state => state.slots.find(sl => sl.tier === 'COND')?.familyId ?? CONDITIONING_FAMILY;
-// Total reps in a scheme (calories for conditioning). A ladder adds `ramp` each round.
-export const schemeReps = sc => sc.sets * sc.reps + (sc.ramp || 0) * sc.sets * (sc.sets - 1) / 2;
+// Total reps in a scheme (calories for conditioning). A wave sums its reps per set; a ladder adds `ramp` each round.
+export const schemeReps = sc => (sc.wave?.length ? sc.wave.reduce((a, b) => a + b, 0) : sc.sets * sc.reps + (sc.ramp || 0) * sc.sets * (sc.sets - 1) / 2);
 // With pace learned (js/pace.js): your own warm-up for an exercise, and your changeover at the location (`loc`, else the
 // build's), where there's enough data.
 export const changeover = state => Math.max(0, Number(state.settings?.changeover ?? 2) || 0);
@@ -397,7 +397,7 @@ export const PROGRESSION_WEEKS = 8;
 // no like-for-like last time. An AMRAP last set with more than double the prescribed reps (7+ on a set of 3) is two
 // steps up (+10) when every set before it hit its reps too, else one (+5). Kettlebell moves go up a bell per step.
 export function progression(state, ex, tier, scheme, before = Infinity) {
-  if (ex?.metric !== 'load_reps' || (tier !== 'T1' && tier !== 'T2') || !scheme) return null;
+  if (ex?.metric !== 'load_reps' || (tier !== 'T1' && tier !== 'T2') || !scheme || scheme.wave?.length || scheme.loadPct?.length) return null;
   const last = lastOutcome(state, ex.id, tier, before);
   // Last time was more than 8 weeks ago: start again from your max.
   if (!last || last.scheme.reps !== scheme.reps || (before === Infinity ? Date.now() : before) - last.at > PROGRESSION_WEEKS * 7 * DAY) return null;
@@ -430,6 +430,21 @@ export function targetLoad(state, ex, tier, scheme, before = Infinity) {
   const max = estimatedMax(state, ex.id, before);
   if (!max) return lastLoad(state, ex.id);
   let total = max * targetPct(cfg, scheme.reps);
+  if (ex.bodyweight) {
+    if (!state.settings.bodyweight) return null;
+    total -= state.settings.bodyweight;
+  }
+  return snapLoad(state, ex, Math.max(0, total));
+}
+
+// Per-set load for a wave / build-up scheme (uses `scheme.loadPct[i]` of estimated max, else falls back to targetLoad).
+export function waveSetLoad(state, ex, tier, scheme, i, before = Infinity) {
+  if (ex?.metric !== 'load_reps') return null;
+  const pct = scheme?.loadPct?.[i];
+  if (pct == null) return targetLoad(state, ex, tier, scheme, before);
+  const max = estimatedMax(state, ex.id, before);
+  if (!max) return lastLoad(state, ex.id);
+  let total = max * pct;
   if (ex.bodyweight) {
     if (!state.settings.bodyweight) return null;
     total -= state.settings.bodyweight;
@@ -746,7 +761,7 @@ export function pickScheme(state, tier, ex, budget, ci, dose = null) {
   const e = energy(ci);
   let best = null, bestScore = -Infinity;
   for (const sc of schemeOptions(state, tier)) {
-    if (sc.manualOnly) continue; // logged from the Timer tab: a record of what you did, not something to suggest
+    if (sc.manualOnly || sc.wave?.length) continue; // wave/build-up schemes are picked by hand from the scheme sheet
     if (schemeTime(state, tier, ex.id, sc) > budget || overRepCap(ex, sc)) continue;
     if (tier === 'T2' && powerSets(sc) && !ex.explosive && e > 2.5) continue;
     let s = 0;

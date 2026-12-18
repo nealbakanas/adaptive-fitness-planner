@@ -3537,6 +3537,25 @@ test('after a miss: the same load when a few reps short, one step down when more
   eq(L.targetLoad(b, ex(b), 'T1', sc(b)), 135, 'and that is the load suggested');
 });
 
+test('wave and build-up schemes: schemeReps sums wave, waveSetLoad ramps by % of max, progression skipped, v39 migration adds them', () => {
+  const s = seed();
+  const w = L.byId(s.schemes, 's-w-321x2');
+  ok(!!w, 'Wave 3-2-1 x2 exists in seed');
+  eq(L.schemeReps(w), 12, '3+2+1+3+2+1 = 12 reps');
+  const clean = s.exercises.find(e => e.id === 'ex-power-clean');
+  clean.testedMax = { load: 200, at: Date.now() };
+  const loads = w.loadPct.map((_, i) => L.waveSetLoad(s, clean, 'T1', w, i));
+  eq(loads, [150, 165, 175, 155, 170, 185], `building wave loads snapped to 5 lb: ${loads}`);
+  eq(L.progression(s, clean, 'T1', w), null, 'wave schemes skip flat linear progression');
+  // Migration from v38 adds all wave schemes cleanly.
+  const old = seed();
+  old.version = 38;
+  old.schemes = old.schemes.filter(x => !x.id.startsWith('s-w-'));
+  const up = migrate(old);
+  eq(up.version, CURRENT_VERSION);
+  ok(up.schemes.some(x => x.id === 's-w-321') && up.schemes.some(x => x.id === 's-w-2s') && up.schemes.some(x => x.id === 's-w-3s') && up.schemes.some(x => x.id === 's-w-1s'), 'v39 migration adds all wave schemes');
+});
+
 test('slimHistory strips null/empty optional keys and zero restSec from finished sets', () => {
   const s = seed();
   s.sessions.push(

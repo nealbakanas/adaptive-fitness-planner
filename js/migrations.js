@@ -1,5 +1,5 @@
 // Schema upgrades (v1 -> CURRENT_VERSION). Extracted from js/store.js so storage stays focused on persistence.
-import { seed, defaultAnytime, HYPER_PRO_ONLY, gsExercise, EQUIPMENT, NOT_IN_BASEMENT, JUMP_TIER, JUMP_SCHEMES, COND_TIER, COND_SCHEMES, COND_FAMILY, condExercise, DEFAULT_PRESETS } from './seed.js';
+import { seed, defaultAnytime, HYPER_PRO_ONLY, gsExercise, EQUIPMENT, NOT_IN_BASEMENT, JUMP_TIER, JUMP_SCHEMES, COND_TIER, COND_SCHEMES, WAVE_SCHEMES, COND_FAMILY, condExercise, DEFAULT_PRESETS } from './seed.js';
 import { addThpPlan } from './thp.js';
 import { splitCategories, splitLunges } from './categories.js';
 import { GS_EQUIPMENT, GS_FAMILIES, GS_EXERCISES, GS_VIDEOS, gsVideo, EXERCISE_ROLES, PATTERN_OVERRIDES } from './library.js';
@@ -323,6 +323,10 @@ export function migrate(s) {
     s.settings.learnTaste = false;
     s.mixPresets ??= [];
     s.version = 38;
+  }
+  if (s.version < 39) {
+    for (const w of WAVE_SCHEMES) if (!s.schemes.some(x => x.id === w.id)) s.schemes.push(structuredClone(w));
+    s.version = 39;
   }
   return s;
 }
