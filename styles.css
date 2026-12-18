@@ -686,6 +686,11 @@ button.big.quietbtn { width: 100%; margin-top: 8px; background: var(--card); bor
 details.moreopts { margin: 14px 0 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 details.moreopts > summary { color: var(--muted); cursor: pointer; padding: 6px 2px; font-size: 14px; }
 details.moreopts[open] > summary { margin-bottom: 8px; color: var(--text); }
+details.card.minirow { padding: 8px 14px; margin: 8px 0; }
+details.card.minirow > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; cursor: pointer; }
+details.card.minirow > summary::-webkit-details-marker { display: none; }
+details.card.minirow > summary .meta { font-size: 13px; }
+details.card.minirow[open] > summary { margin-bottom: 8px; }
 
 /* Compact 1-screen Workout Composer */
 .chead { margin: 4px 0 10px; }

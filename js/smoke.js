@@ -1304,7 +1304,7 @@ step('foot strength: the desk part, then the rest, left and right apart, control
   const entry = st().morning.log.find(e => e.day === L.dayKey());
   const was = entry?.energy;
   if (entry) { entry.energy = 2; click('[data-act=nav][data-tab=today]'); }
-  check('low energy: foot strength first, as a good day for it', /Low energy: a good day for it/.test(text()) && text().indexOf('Foot strength') < text().search(/minutes/i), `${!!entry} ${text().slice(0, 700)}`);
+  check('low energy: foot strength notes low energy day', /low energy day/.test(q('[data-footopen] summary')?.textContent ?? ''), `${!!entry} ${q('[data-footopen] summary')?.textContent ?? ''}`);
   if (entry) { entry.energy = was; click('[data-act=nav][data-tab=today]'); }
   check('the check-in has foot strength: this week, Start, the desk part', /Foot strength/.test(text()) && /0\/5 this week/.test(text()) && !!q('[data-act=footStart][data-v=next]') && !!q('[data-act=footStart][data-v=desk]'));
   click('[data-act=footStart][data-v=desk]');
@@ -1320,7 +1320,7 @@ step('foot strength: the desk part, then the rest, left and right apart, control
   st().timer = null;
   click('[data-act=mobFinish]');
   check('finishing drops the unticked extra sets', st().mobility.sessions.includes(m) && m.items.every(it => it.sets.every(x => x.done)));
-  check('the check-in offers the rest', /Finish it \(\d left\)/.test(text()), text().slice(0, 600));
+  check('the check-in offers the rest', /Finish it \(\d left\)/.test(q('[data-footopen]')?.textContent ?? ''), q('[data-footopen]')?.textContent?.slice(0, 300) ?? '');
   click('[data-act=footStart][data-v=next]');
   const m2 = st().mobility.sessions.filter(x => x.status === 'open').at(-1);
   check('the rest: big toe mobility, balance (and the calf raise unless calf work today)', m2.items[0].exerciseId === 'foot-toe-mobility' && m2.items.some(it => it.exerciseId === 'foot-balance') && !m2.items.some(it => DESKS.includes(it.exerciseId)), m2.items.map(it => it.exerciseId).join());

@@ -1544,7 +1544,7 @@ function viewCheckin() {
   const doneToday = state.sessions.filter(s => s.day === L.dayKey() && s.status === 'done');
   const paused = state.sessions.filter(s => s.day === L.dayKey() && s.status === 'paused');
   let h = `<header class="top"><h1>Check in</h1><button class="small" data-act="tomorrowOpen">Plan tomorrow ›</button></header>`;
-  h += blockReportCard() + plannedCard() + morningCard() + (lowEnergy() ? footCard() : '') + programDayCard();
+  h += blockReportCard() + plannedCard();
   for (const p of paused) {
     const left = state.sets.filter(x => x.sessionId === p.id && !x.done && !x.warmup).length;
     const at = new Date(p.pausedAt ?? p.checkinAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1556,8 +1556,7 @@ function viewCheckin() {
     const last = [...doneToday].sort((a, b) => (b.endedAt ?? b.checkinAt) - (a.endedAt ?? a.checkinAt))[0];
     h += `<div class="card muted">Done today · ${sets} sets <button class="link" data-act="sessionContinue" data-id="${esc(last.id)}">Continue</button></div>`;
   }
-  if (!lowEnergy()) h += footCard();
-  h += openGoalsCard(ci);
+  h += programDayCard() + openGoalsCard(ci);
   const where = ci.locationIds?.length ? ci.locationIds : [ci.locationId];
   if (state.locations.length > 1) {
     h += `<div class="field"><label>Where</label><div class="seg">${state.locations.map(l =>
@@ -1586,7 +1585,8 @@ function viewCheckin() {
       <div class="chips extras">${ciChip('data-ci-jumps', ci.jumps, '+ Jumps')}${ciChip('data-ci-cond', ci.cond, '+ Conditioning')}${ciChip('data-ci-condpair', ci.condPair, '+ Bike supersets')}${ciChip('data-ci-split', ci.split, 'Split across the day')}</div>
       ${skipField(ci)}
       <div class="field"><label>Focused workout</label>${focusButtons(L.leanOf(ci))}</div>
-    </details>`;
+    </details>
+    ${morningCard()}${footCard()}`;
   const own = state.plans.filter(p => !p.group);
   if (own.length) {
     h += `<div class="field"><label>Saved plans</label><div class="list">${own.map(p =>
@@ -1661,13 +1661,15 @@ function morningCard() {
   if (!morningOpen()) return '';
   const d = ui.morning ?? (ui.morning = { energy: null, pain: {} });
   const ideas = [...new Set([...parts, ...Mo.PART_IDEAS])];
-  return `<div class="card morning"><h3>Morning check</h3>
+  const open = !!ui.morning || !!ui.mornOpen;
+  return `<details class="card minirow morning" ${open ? 'open' : ''} data-mornopen>
+    <summary><span><b>Morning check</b></span><span class="meta">Optional · energy &amp; pain</span></summary>
     <div class="field"><label>Energy <span class="hint">1 wrecked · 5 fresh</span></label>${numSeg('energy', [1, 2, 3, 4, 5], d.energy)}</div>
     ${parts.map(p => `<div class="field"><label>${esc(p)} <span class="hint">pain</span></label>${numSeg('pain', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], d.pain[p] ?? null, `data-p="${esc(p)}"`)}</div>`).join('')}
     <details class="parts" ${parts.length ? '' : 'open'}><summary>Tracked parts</summary>
       <div class="chips">${ideas.map(p => `<button class="chip ${esc(parts.includes(p) ? 'on' : '')}" data-act="mornPart" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div>
       <div class="row2"><input id="morn-part" placeholder="Another part"><button class="small" data-act="mornPartAdd">Add</button></div></details>
-    <div class="brow"><button class="primary small" data-act="mornSave">Save</button>${e ? '<button class="small" data-act="mornCancel">Cancel</button>' : '<button class="small" data-act="mornSkip">Not today</button>'}</div></div>`;
+    <div class="brow"><button class="primary small" data-act="mornSave">Save</button>${e ? '<button class="small" data-act="mornCancel">Cancel</button>' : '<button class="small" data-act="mornSkip">Not today</button>'}</div></details>`;
 }
 
 // The holds that stand in for jumps on a sore morning, added to the workout's mobility (once).
@@ -2153,11 +2155,12 @@ function footCard() {
   const { start, end } = L.weekBounds(state);
   const w = Ft.week(state, start, end), low = lowEnergy();
   const label = w.doneToday ? 'Again' : w.today ? `Finish it (${w.total - w.today} left)` : 'Start';
-  return `<div class="card foot ${low ? 'low' : ''}"><div class="foothead"><b>Foot strength</b>${pips(Math.min(w.days, w.target), w.target)}
-      <span class="meta">${esc(w.days)}/${esc(w.target)} this week${w.doneToday ? ' · done today ✓' : ''}</span></div>
+  return `<details class="card minirow foot ${low ? 'low' : ''}" ${ui.footOpen ? 'open' : ''} data-footopen>
+    <summary><span><b>Foot strength</b></span><span class="meta">${esc(w.days)}/${esc(w.target)} this week${w.doneToday ? ' · done today ✓' : low ? ' · low energy day' : ''}</span></summary>
+    <div class="foothead">${pips(Math.min(w.days, w.target), w.target)}<span class="meta">${esc(w.days)}/${esc(w.target)} this week${w.doneToday ? ' · done today ✓' : ''}</span></div>
     ${low && !w.doneToday ? '<p class="meta">Low energy: a good day for it.</p>' : ''}
     <div class="brow"><button class="${w.doneToday ? '' : 'primary'}" data-act="footStart" data-v="next">${esc(label)}</button>
-      <button data-act="footStart" data-v="desk">Desk part (2–5)</button><button class="small quiet" data-act="footProgress">Progress</button></div></div>`;
+      <button data-act="footStart" data-v="desk">Desk part (2–5)</button><button class="small quiet" data-act="footProgress">Progress</button></div></details>`;
 }
 
 function viewMobSession(m, workoutOpen) {
@@ -6223,6 +6226,8 @@ document.addEventListener('toggle', e => {
   if (e.target.hasAttribute?.('data-ivmore')) ui.ivMore = e.target.open;
   if (e.target.hasAttribute?.('data-moreopts')) ui.moreOpen = e.target.open;
   if (e.target.hasAttribute?.('data-skip')) ui.skipOpen = e.target.open;
+  if (e.target.hasAttribute?.('data-mornopen')) ui.mornOpen = e.target.open;
+  if (e.target.hasAttribute?.('data-footopen')) ui.footOpen = e.target.open;
 }, true);
 
 function addEquipment(el) {
