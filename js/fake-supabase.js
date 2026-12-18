@@ -73,6 +73,20 @@ export function installFake() {
       const email = [...fake.users].find(([, id]) => id === m[1])?.[0];
       return json(200, { access_token: jwt(m[1], email), refresh_token: `r-${m[1]}-${++fake.refreshes}`, expires_in: 3600, token_type: 'bearer', user: { id: m[1], email } });
     }
+    if (path === '/auth/v1/recover' && method === 'POST') {
+      fake.sent.push({ email: body.email, redirect: u.searchParams.get('redirect_to'), recover: true });
+      return json(200, {});
+    }
+    if (path === '/auth/v1/user' && method === 'PUT') {
+      const auth = /^Bearer (.+)$/.exec(headers.Authorization ?? '')?.[1];
+      let claims = null;
+      try { claims = JSON.parse(atob(auth.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { /* not a token */ }
+      if (!claims) return json(401, { message: 'JWT expired' });
+      if (String(body.password ?? '').length < 6) return json(422, { msg: 'Password should be at least 6 characters.' });
+      const email = [...fake.users].find(([, id]) => id === claims.sub)?.[0];
+      if (email) fake.passwords.set(email, body.password);
+      return json(200, { id: claims.sub, email });
+    }
     if (path === '/auth/v1/logout') return json(204);
     if (path === '/rest/v1/states') {
       const auth = /^Bearer (.+)$/.exec(headers.Authorization ?? '')?.[1];

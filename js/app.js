@@ -22,7 +22,7 @@ import * as G from './goals.js';
 import * as M from './mobility.js';
 import * as P from './programs.js';
 import * as O from './onboard.js';
-import { TABS, INTENTS, LEANS, TIMES, REASONS, METRICS, WEEKDAYS, esc, round, opts, toast } from './ui-core.js';
+import { TABS, INTENTS, LEANS, TIMES, METRICS, WEEKDAYS, esc, round, opts, toast } from './ui-core.js';
 import { NATIVE, Nat, Pip, NativeBackup, UPDATE_KEY, isNativeAway, pipBtn, initNative, nativeTimerAlerts, toeNotify, syncRecording, syncPipAuto, checkAppUpdate, updateDue, updateLink, startNative } from './ui-native.js';
 import { photoFocus, slidesOn, photosCard, syncSlides } from './ui-slideshow.js';
 
@@ -1831,11 +1831,12 @@ function viewComposer(s) {
   const est = s.minutes - sessionBudget(s);
   const hasDone = state.sets.some(x => x.sessionId === s.id && x.done);
   const bits = [loc?.name, `~${est} min`, L.leanOf(s) ? `${L.leanOf(s)} lean` : null].filter(Boolean);
-  const ordered = [];
+  const groups = [];
   for (const b of s.blocks) {
     if (b.pairOf && s.blocks.some(x => x.id === b.pairOf)) continue;
-    ordered.push(b, ...s.blocks.filter(x => x.pairOf === b.id));
+    groups.push([b, ...s.blocks.filter(x => x.pairOf === b.id)]);
   }
+  const ordered = groups.flat();
   const credit = L.creditWeek(state);
   const hits = [];
   const seenSlots = new Set();
@@ -1851,11 +1852,17 @@ function viewComposer(s) {
   const rows = ordered.map(b => {
     const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
     if (!ex || !sc) return '';
+    const isChild = !!(b.pairOf && s.blocks.some(x => x.id === b.pairOf));
+    const gi = isChild ? -1 : groups.findIndex(g => g[0].id === b.id);
     const started = state.sets.some(x => x.blockId === b.id && x.done);
     const goalTag = b.slotId && seenSlots.has(b.slotId) ? ' · Goal' : '';
-    const pairTag = b.pairOf ? ' · ↔' : '';
+    const pairTag = isChild ? ' · ↔' : '';
     const doneTag = started ? ' · ✓ started' : '';
-    return `<div class="crow ${b.pairOf ? 'paired' : ''} ${b.locked || started ? 'locked' : ''}">
+    return `<div class="crow ${isChild ? 'paired' : ''} ${b.locked || started ? 'locked' : ''}">
+      <div class="cmove">
+        ${isChild ? '' : `<button class="icon" data-act="moveBlock" data-b="${esc(b.id)}" data-d="-1" ${gi <= 0 ? 'disabled' : ''} aria-label="Move ${esc(ex.name)} up">↑</button>
+        <button class="icon" data-act="moveBlock" data-b="${esc(b.id)}" data-d="1" ${gi >= groups.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(ex.name)} down">↓</button>`}
+      </div>
       <button class="tier ${esc(b.tier)}" data-act="tierEdit" data-b="${esc(b.id)}" aria-label="Change tier">${esc(b.tier)}</button>
       <button class="cmain" data-act="rerollBlock" data-b="${esc(b.id)}">
         <span class="cname">${esc(ex.name)}</span>
@@ -1907,11 +1914,12 @@ function viewSession(s) {
     h += `<div class="card focusoffer"><b>${goalMin > 0 ? `Goals fill ${goalMin} of ${s.minutes} min` : 'No goals left here'}</b><p class="meta">Or a focused workout:</p>${focusButtons(L.leanOf(s))}</div>`;
   }
   // Each superset partner renders right after the block it's paired with.
-  const ordered = [];
+  const groups = [];
   for (const b of s.blocks) {
     if (b.pairOf && s.blocks.some(x => x.id === b.pairOf)) continue;
-    ordered.push(b, ...s.blocks.filter(x => x.pairOf === b.id));
+    groups.push([b, ...s.blocks.filter(x => x.pairOf === b.id)]);
   }
+  const ordered = groups.flat();
   const ideas = pairIdeas(s, ordered, credit);
   h += ordered.map(b => viewBlock(s, b, credit, ideas.get(b.id))).join('');
   if (s.mobility?.length) h += `<div class="sectionhead"><h3>Mobility</h3></div>${s.mobility.map(viewMobItem).join('')}`;
@@ -3119,6 +3127,9 @@ function cloudSection() {
       ${c.error ? `<p class="meta pad bad">${esc(c.error)}</p>` : c.offline ? '<p class="meta pad">You\'re offline. It syncs when the network is back.</p>' : ''}
       ${c.ask ? '<button class="menurow" data-act="cloudAsk"><span class="grow"><span class="name">Choose what to do with your account\'s backup</span></span><span class="chev">›</span></button>' : ''}
       <button class="menurow" data-act="cloudSync" ${busy ? 'disabled' : ''}><span class="grow"><span class="name">Sync now</span></span></button>
+      ${c.pwOpen ? `<div class="field pad"><label for="cloud-new-pw">New password</label><input id="cloud-new-pw" type="password" autocomplete="new-password" placeholder="6 or more characters"></div>
+        <button class="menurow" data-act="cloudUpdatePw" ${busy ? 'disabled' : ''}><span class="grow"><span class="name">Save new password</span></span></button>`
+        : `<button class="menurow" data-act="cloudPwOpen"><span class="grow"><span class="name">Change password</span></span></button>`}
       <button class="menurow" data-act="cloudSignOut"><span class="grow"><span class="name">Sign out</span><span class="meta">data stays here</span></span></button>`;
   } else if (c.sentTo) {
     body = `<p class="meta pad">Link and code sent to ${esc(c.sentTo)}</p>
@@ -3138,6 +3149,7 @@ function cloudSection() {
       ${c.error ? `<p class="meta pad bad">${esc(c.error)}</p>` : ''}
       <button class="menurow" data-act="cloudPassword" data-m="in" ${c.busy ? 'disabled' : ''}><span class="grow"><span class="name">Sign in</span></span></button>
       <button class="menurow" data-act="cloudPassword" data-m="up" ${c.busy ? 'disabled' : ''}><span class="grow"><span class="name">Create account</span><span class="meta">first time</span></span></button>
+      <button class="menurow" data-act="cloudReset" ${c.busy ? 'disabled' : ''}><span class="grow"><span class="name">Forgot password?</span></span></button>
       <button class="menurow" data-act="cloudMode" data-m="link"><span class="grow"><span class="name">Email me a sign-in link</span></span></button>`;
   }
   return `<div class="label">Back up to your account</div><div class="menu">${body}</div>`;
@@ -3464,7 +3476,7 @@ function renderSheet() {
   const s = ui.sheet;
   U.sheetShown(s?.type ?? null);
   if (!s) { sheetEl.hidden = true; sheetEl.innerHTML = ''; return; }
-  const body = { bulkMove: sheetBulkMove, footProgress: sheetFootProgress, workoutDone: sheetWorkoutDone, swapEx: sheetSwapEx, reroll: sheetReroll, swapScheme: sheetSwapScheme, plans: sheetPlans, quickAdd: sheetQuickAdd, editEx: sheetEditEx, rest: sheetRest,
+  const body = { bulkMove: sheetBulkMove, footProgress: sheetFootProgress, workoutDone: sheetWorkoutDone, swapEx: sheetSwapEx, swapScheme: sheetSwapScheme, plans: sheetPlans, quickAdd: sheetQuickAdd, editEx: sheetEditEx, rest: sheetRest,
     confirm: sheetConfirm, backupText: sheetBackupText, reviewText: sheetReviewText, pasteImport: sheetPasteImport, presetSave: sheetPresetSave, presetManage: sheetPresetManage,
     addEx: sheetAddEx, category: sheetCategory, max: sheetMax, tier: sheetTier, goal: sheetGoal, scheme: sheetScheme, pair: sheetPair, finishAsk: sheetFinishAsk, moreTime: sheetMoreTime, mobPick: sheetMobPick, mobEx: sheetMobEx, exHist: sheetExHist, cloudAsk: sheetCloudAsk }[s.type](s);
   sheetEl.innerHTML = `<div class="panel"><button class="close" data-act="sheetClose" aria-label="Close">✕</button>${body}</div>`;
@@ -3625,39 +3637,6 @@ function findBlock(id) {
   return { s, b: s?.blocks.find(x => x.id === id) };
 }
 
-function reasonChips(cur) {
-  return `<div class="chips">${REASONS.map(r => `<button class="chip ${esc(cur === r ? 'on' : '')}" data-act="reason" data-v="${esc(r)}">${r}</button>`).join('')}</div>`;
-}
-
-function sheetReroll(sh) {
-  const { s, b } = findBlock(sh.blockId);
-  const cur = exOf(b.exerciseId);
-  const loc = L.placeOf(state, s);
-  const q = (sh.q || '').trim().toLowerCase();
-  let list = '';
-  if (q) {
-    const matches = state.exercises.filter(e => !e.archived && e.id !== cur.id && L.isAvailable(e, loc)
-      && (e.name.toLowerCase().includes(q) || famOf(e.familyId)?.name.toLowerCase().includes(q)))
-      .sort((a, b) => a.rank - b.rank);
-    list = matches.map(a => `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}">
-      <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
-      <span class="meta">${esc(famOf(a.familyId)?.name ?? '')}</span></button>`).join('') || '<p class="muted">No matches here.</p>';
-  } else {
-    const opts = L.rerollOptions(state, s, b, { limit: 8 });
-    const row = ({ exercise: a, scheme: sc, lastAt, usual, relation }) => {
-      const bits = [sc.name, usual ? 'your usual' : relation, lastAt ? fmtAgo(lastAt) : ''].filter(Boolean);
-      return `<button class="row" data-act="rerollPick" data-id="${esc(a.id)}" data-sc="${esc(sc.id)}">
-        <span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
-        <span class="meta">${esc(bits.join(' · '))}</span></button>`;
-    };
-    list = opts.map(row).join('') || '<p class="muted">No other compatible exercises fit here.</p>';
-  }
-  return `<h3>Replace ${esc(cur.name)}</h3><div class="meta">${esc(b.tier)} · ${esc(loc?.name)}</div>
-    <input class="search" id="sheetq" data-sheetq value="${esc(sh.q || '')}" placeholder="Search any exercise" autocomplete="off">
-    <div class="list">${list}
-    <button class="row add" data-act="swapAny">Browse all exercises ›</button></div>`;
-}
-
 function sheetPresetSave(sh) {
   const p = sh.draft;
   const parts = ['T1', 'T2', 'T3'].filter(t => p.mix[t] > 0).map(t => `${p.mix[t]} ${t}`);
@@ -3681,6 +3660,7 @@ function sheetPresetManage() {
     }).join('') || '<p class="muted">No saved presets yet.</p>'}</div>`;
 }
 
+// Unified replacement sheet: instant search + Suggested (familiar-first), Same category, All <area>, and All exercises.
 function sheetSwapEx(sh) {
   const { s, b } = findBlock(sh.blockId);
   const cur = exOf(b.exerciseId), fam = famOf(cur.familyId);
@@ -3690,7 +3670,7 @@ function sheetSwapEx(sh) {
   const part = L.bodyPart(state, cur);
   const usual = new Map(Taste.replacements(Taste.taste(state), cur.id, b.tier).map(r => [r.id, r.count]));
   const warn = a => a.metric !== 'load_reps' && !a.explosive && (b.tier === 'T1' || b.tier === 'T2') ? ' · won’t count' : '';
-  const row = (a, meta) => `<button class="row" data-act="pickEx" data-id="${esc(a.id)}"><span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
+  const row = (a, meta, scId = null) => `<button class="row" data-act="${scId ? 'rerollPick' : 'pickEx'}" data-id="${esc(a.id)}"${scId ? ` data-sc="${esc(scId)}"` : ''}><span>${a.pref === 'fav' ? '★ ' : ''}${esc(a.name)}</span>
       <span class="meta">${meta}${warn(a)}</span></button>`;
   let list = '';
   if (q) {
@@ -3698,6 +3678,12 @@ function sheetSwapEx(sh) {
       && (e.name.toLowerCase().includes(q) || famOf(e.familyId)?.name.toLowerCase().includes(q)))
       .sort((a, b) => (usual.get(b.id) ?? 0) - (usual.get(a.id) ?? 0) || a.rank - b.rank);
     list = matches.map(a => row(a, esc(famOf(a.familyId)?.name ?? ''))).join('') || '<p class="muted">No matches here.</p>';
+  } else if (scope === 'suggested') {
+    const opts = L.rerollOptions(state, s, b, { limit: 8 });
+    list = opts.map(({ exercise: a, scheme: sc, lastAt, usual: isUsual, relation }) => {
+      const bits = [sc.name, isUsual ? 'your usual' : relation, lastAt ? fmtAgo(lastAt) : ''].filter(Boolean);
+      return row(a, esc(bits.join(' · ')), sc.id);
+    }).join('') || '<p class="muted">No other compatible exercises fit here.</p>';
   } else if (scope === 'part' && part) {
     const samePart = state.exercises.filter(e => !e.archived && e.id !== cur.id && L.isAvailable(e, loc) && L.bodyPart(state, e) === part);
     const groups = new Map();
@@ -3713,9 +3699,10 @@ function sheetSwapEx(sh) {
     list = alts.map(a => row(a, `${usual.has(a.id) ? 'your usual · ' : ''}${a.rank < cur.rank ? 'harder' : 'easier'}`)).join('')
       || '<p class="muted">Nothing else in this category here.</p>';
   }
-  return `<h3>Swap ${esc(cur.name)}</h3><div class="meta">${esc(fam?.name)} at ${esc(loc?.name)}</div>
+  return `<h3>${scope === 'suggested' ? 'Replace' : 'Swap'} ${esc(cur.name)}</h3><div class="meta">${esc(b.tier)} · ${esc(fam?.name)} at ${esc(loc?.name)}</div>
     <input class="search" id="sheetq" data-sheetq value="${esc(sh.q || '')}" placeholder="Search any exercise" autocomplete="off">
     ${q ? '' : `<div class="chips">
+      <button class="chip ${scope === 'suggested' ? 'on' : ''}" data-act="swapScope" data-v="suggested">Suggested</button>
       <button class="chip ${scope === 'fam' ? 'on' : ''}" data-act="swapScope" data-v="fam">${esc(fam?.name || 'Category')}</button>
       ${part ? `<button class="chip ${scope === 'part' ? 'on' : ''}" data-act="swapScope" data-v="part">All ${esc(part)}</button>` : ''}
       <button class="chip" data-act="swapAny">All exercises ›</button>
@@ -4578,9 +4565,24 @@ const actions = {
     toast(b.amrap ? 'Last set is AMRAP: double the reps or more and next time goes up 10' : 'AMRAP off');
   },
 
-  swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'fam', q: '', reason: null }),
+  moveBlock: d => {
+    const s = currentSession();
+    if (!s) return;
+    const groups = [];
+    for (const b of s.blocks) {
+      if (b.pairOf && s.blocks.some(x => x.id === b.pairOf)) continue;
+      groups.push([b, ...s.blocks.filter(x => x.pairOf === b.id)]);
+    }
+    const gi = groups.findIndex(g => g[0].id === d.b);
+    const target = gi + Number(d.d);
+    if (gi < 0 || target < 0 || target >= groups.length) return;
+    [groups[gi], groups[target]] = [groups[target], groups[gi]];
+    s.blocks = groups.flat();
+    save(); render();
+  },
+  swapEx: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'fam', q: '' }),
   swapScope: d => { ui.sheet.scope = d.v; renderSheet(); },
-  rerollBlock: d => openSheet({ type: 'reroll', blockId: d.b, q: '' }),
+  rerollBlock: d => openSheet({ type: 'swapEx', blockId: d.b, scope: 'suggested', q: '' }),
   rerollPick: d => {
     const { s, b } = findBlock(ui.sheet?.blockId);
     const ex = exOf(d.id);
@@ -4597,7 +4599,6 @@ const actions = {
     toast(`Swapped to ${ex.name}`, () => restoreSnap(snap));
   },
   swapScheme: d => openSheet({ type: 'swapScheme', blockId: d.b, reason: null }),
-  reason: d => { ui.sheet.reason = ui.sheet.reason === d.v ? null : d.v; renderSheet(); },
   pickEx: d => swapTo(d.id),
   // Favorite or Never suggest for an exercise (tapping the same one again clears it).
   tastePref: d => {
@@ -5841,6 +5842,31 @@ const actions = {
       render();
       handleSync(await Sync.sync());
     } catch (e) { ui.cloud = { email: address, error: e.message }; render(); }
+  },
+  cloudReset: async () => {
+    const address = (appEl.querySelector('#cloud-email')?.value ?? '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return toast('Type your email address first');
+    ui.cloud = { busy: true, email: address };
+    render();
+    try {
+      await Cloud.resetPassword(address);
+      ui.cloud = { email: address };
+      toast('Password reset email sent');
+    } catch (e) { ui.cloud = { email: address, error: e.message }; }
+    render();
+  },
+  cloudPwOpen: () => { (ui.cloud ??= {}).pwOpen = true; render(); },
+  cloudUpdatePw: async () => {
+    const pw = appEl.querySelector('#cloud-new-pw')?.value ?? '';
+    if (pw.length < 6) return toast('Type a password of 6 or more characters');
+    (ui.cloud ??= {}).busy = true;
+    render();
+    try {
+      await Cloud.updatePassword(pw);
+      ui.cloud = {};
+      toast('Password updated');
+    } catch (e) { ui.cloud = { pwOpen: true, error: e.message }; }
+    render();
   },
   cloudSend: async () => {
     const address = (appEl.querySelector('#cloud-email')?.value ?? '').trim().toLowerCase();

@@ -149,6 +149,13 @@ step('choose the mix, weekly goals, presets, compact composer, then regenerate',
   click(rerollRows[0]);
   const t2After = qa('.composer-list .crow').find(r => r.querySelector('.tier').innerText.trim() === 'T2').querySelector('.cname').innerText;
   check('picking a reroll option swaps just that block', t2After !== t2Before, `${t2Before} -> ${t2After}`);
+  // Reorder top-level groups directly in the Composer with ↑ / ↓.
+  const firstBefore = qa('.composer-list .crow:not(.paired) .cname')[0].innerText;
+  const secondBefore = qa('.composer-list .crow:not(.paired) .cname')[1].innerText;
+  click(qa('.composer-list .crow:not(.paired)')[1].querySelector('[data-act=moveBlock][data-d="-1"]'));
+  const firstAfter = qa('.composer-list .crow:not(.paired) .cname')[0].innerText;
+  const secondAfter = qa('.composer-list .crow:not(.paired) .cname')[1].innerText;
+  check('composer reorder moves group up', firstAfter === secondBefore && secondAfter === firstBefore, `${firstBefore},${secondBefore} -> ${firstAfter},${secondAfter}`);
   // Start workout expands into the logging view; Outline jumps back and Resume returns.
   click('[data-act=startWorkout]');
   const tiers = () => qa('section.block').map(b => b.querySelector('.tier').innerText.trim());

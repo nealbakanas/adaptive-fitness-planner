@@ -114,6 +114,20 @@ export async function signInWithPassword(address, password) {
   return true;
 }
 
+export async function resetPassword(address) {
+  const back = globalThis.location ? location.origin + location.pathname : undefined;
+  const res = await raw(`/auth/v1/recover${back ? `?redirect_to=${encodeURIComponent(back)}` : ''}`, { method: 'POST', body: { email: address } });
+  if (res.status === 429) throw new CloudError('Too many reset emails just now. Wait a minute and try again.', { status: 429 });
+  if (!res.ok) throw new CloudError(await messageOf(res), { status: res.status });
+  return true;
+}
+
+export async function updatePassword(newPassword) {
+  const res = await call('/auth/v1/user', { method: 'PUT', body: { password: newPassword } });
+  if (!res.ok) throw new CloudError(await messageOf(res), { status: res.status });
+  return true;
+}
+
 // Emails a sign-in link and a code. The link brings you back to this page signed in; the code works where the link
 // can't (a home-screen app on an iPhone opens links in Safari instead).
 export async function sendCode(address) {

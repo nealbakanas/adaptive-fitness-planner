@@ -3537,6 +3537,41 @@ test('after a miss: the same load when a few reps short, one step down when more
   eq(L.targetLoad(b, ex(b), 'T1', sc(b)), 135, 'and that is the load suggested');
 });
 
+test('slimHistory strips null/empty optional keys and zero restSec from finished sets', () => {
+  const s = seed();
+  s.sessions.push(
+    { id: 'd1', status: 'done', checkinAt: Date.now() },
+    { id: 'o1', status: 'open', checkinAt: Date.now() },
+  );
+  s.sets.push(
+    { id: 's1', sessionId: 'd1', done: true, load: 135, reps: 5, time: null, distance: null, refMax: null, restSec: 0, restPlan: null },
+    { id: 's2', sessionId: 'd1', done: true, load: 0, reps: 10, time: 30, distance: null, refMax: 200, restSec: 90, restPlan: 60 },
+    { id: 's3', sessionId: 'o1', done: true, load: null, reps: 8, time: null, restSec: 0 },
+  );
+  ok(Store.slimHistory(s), 'reports changed');
+  ok(!('time' in s.sets[0]) && !('distance' in s.sets[0]) && !('refMax' in s.sets[0]) && !('restSec' in s.sets[0]) && !('restPlan' in s.sets[0]), 'null/zero keys stripped on done set');
+  eq([s.sets[0].load, s.sets[0].reps], [135, 5], 'real values kept');
+  eq([s.sets[1].load, s.sets[1].time, s.sets[1].refMax, s.sets[1].restSec, s.sets[1].restPlan], [0, 30, 200, 90, 60], 'non-null and non-zero values kept');
+  ok('time' in s.sets[2] && 'restSec' in s.sets[2], 'open session sets untouched');
+});
+
+atest('cloud password reset and change work against fake Supabase', async () => {
+  const fake = installFake();
+  try {
+    Cloud.reset();
+    await Cloud.signUp('pw@test.com', 'secret1');
+    await Cloud.updatePassword('newpass2');
+    await Cloud.signOut();
+    await Cloud.signInWithPassword('pw@test.com', 'newpass2');
+    ok(Cloud.signedIn(), 'signed in with updated password');
+    await Cloud.resetPassword('pw@test.com');
+    ok(fake.sent.some(x => x.email === 'pw@test.com' && x.recover), 'reset email sent');
+  } finally {
+    fake.restore();
+    Cloud.reset();
+  }
+});
+
 await queue;
 const fails = results.filter(r => r[0] === 'FAIL').length;
 document.getElementById('summary').textContent = `${results.length - fails} passed, ${fails} failed`;

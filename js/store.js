@@ -40,15 +40,30 @@ function load() {
   }
 }
 
+// Memoized JSON serialization for the most recent save(), reused by flushVault() and snapshotNow()
+// so a single mutation doesn't call JSON.stringify(state) 3-4 times.
+let _cachedJson = null, _cachedAt = null;
+const serializeState = () => {
+  if (_cachedJson && _cachedAt === state.savedAt && state.savedAt != null) return _cachedJson;
+  const json = JSON.stringify(state);
+  _cachedJson = json;
+  _cachedAt = state.savedAt;
+  return json;
+};
+export const stateJson = serializeState;
+
 // Returns false when nothing was written: storage full or blocked, or saving paused after a load problem.
 // Each save also schedules the second copy in IndexedDB, even when localStorage failed: then it holds the only newest copy.
 export function save() {
   if (loadProblem) return false;
   state.savedAt = Date.now();
+  _cachedJson = null;
+  _cachedAt = null;
+  const json = serializeState();
   scheduleVault();
   for (const fn of saveListeners) { try { fn(); } catch (e) { console.warn(e); } }
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(KEY, json);
     lastSaveError = null;
     return true;
   } catch (e) {
@@ -77,7 +92,7 @@ export async function flushVault() {
   clearTimeout(vaultTimer);
   vaultTimer = null;
   if (loadProblem) return false;
-  const json = JSON.stringify(state);
+  const json = serializeState();
   const ok = await Vault.put(json);
   if (ok && Vault.needsDaily(await Vault.list(), state)) await Vault.snapshot(json, 'daily', Vault.summaryOf(state));
   return ok;
@@ -93,7 +108,7 @@ if (typeof document !== 'undefined') {
 // finishes a moment later. Resolves the snapshot's time, or null. Skipped while saving is paused (the data isn't real).
 export function snapshotNow(reason) {
   if (loadProblem) return Promise.resolve(null);
-  return Vault.snapshot(JSON.stringify(state), reason, Vault.summaryOf(state));
+  return Vault.snapshot(serializeState(), reason, Vault.summaryOf(state));
 }
 
 // The vault's copy when it holds data this page didn't load: { at, json, summary }. See recover().
@@ -181,16 +196,31 @@ export function resetState() {
 // for the weekly review), and after SLIM_AFTER_WEEKS the whole explanation goes. Sets, blocks and swaps are never touched.
 // Returns whether anything changed.
 export const SLIM_AFTER_WEEKS = 8;
+const SLIM_SET_KEYS = ['time', 'distance', 'refMax', 'load', 'restPlan', 'restSec'];
 export function slimHistory(s, now = Date.now()) {
   let changed = false;
   const cutoff = now - SLIM_AFTER_WEEKS * 7 * 864e5;
+  const doneSessions = new Set();
   for (const x of s.sessions || []) {
     if (x.status !== 'done') continue;
+    doneSessions.add(x.id);
     // A heart-rate recording: every 15 seconds once the workout is over (every 5 while it runs).
     if (x.hr && (x.hr.n || x.hr.step < 15)) { const r = resample(x.hr); if (r) x.hr = r; else delete x.hr; changed = true; }
     if ((x.firstSetAt ?? x.checkinAt ?? 0) < cutoff) {
       for (const k of ['why', 'focusNotes', 'ready', 'goalMinutes']) if (k in x) { delete x[k]; changed = true; }
     } else for (const w of x.why || []) if ('score' in w || 'why' in w) { delete w.score; delete w.why; changed = true; }
+  }
+  // Drop null/empty optional fields (and zero restSec) from sets in finished workouts.
+  if (doneSessions.size) {
+    for (const set of s.sets || []) {
+      if (!set.done || !doneSessions.has(set.sessionId)) continue;
+      for (const k of SLIM_SET_KEYS) {
+        if (k in set && (set[k] == null || (k === 'restSec' && set[k] === 0))) {
+          delete set[k];
+          changed = true;
+        }
+      }
+    }
   }
   return changed;
 }

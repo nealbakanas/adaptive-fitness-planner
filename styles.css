@@ -692,9 +692,12 @@ details.moreopts[open] > summary { margin-bottom: 8px; color: var(--text); }
 .chead h1 { margin: 0; font-size: 24px; }
 .chits { color: var(--good); margin-top: 2px; }
 .composer-list { margin-bottom: 10px; }
-.crow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.crow { display: flex; align-items: center; gap: 6px; padding: 8px 8px; border-bottom: 1px solid var(--line); }
 .crow:last-child { border-bottom: 0; }
-.crow.paired { padding-left: 22px; background: var(--card2, #ffffff06); }
+.crow.paired { padding-left: 18px; background: var(--card2, #ffffff06); }
+.crow .cmove { flex: none; display: flex; flex-direction: column; gap: 0; }
+.crow .cmove .icon { min-width: 24px; min-height: 20px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; line-height: 1; }
+.crow .cmove .icon:disabled { opacity: 0.25; }
 .crow .tier { flex: none; padding: 3px 7px; font-size: 12px; min-height: 28px; }
 .crow .cmain { flex: 1 1 auto; min-width: 0; text-align: left; background: none; border: 0; padding: 2px 0; display: flex; flex-direction: column; color: var(--text); }
 .crow .cname { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
