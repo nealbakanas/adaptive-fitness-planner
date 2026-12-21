@@ -4,7 +4,7 @@ import { mobilitySeed } from './mobility.js';
 import { addFoot } from './foot.js';
 import { DEFAULT_PRESETS } from './interval.js';
 export { DEFAULT_PRESETS };
-import { GS_EQUIPMENT, GS_FAMILIES, GS_EXERCISES, GS_VIDEOS, gsVideo, EXERCISE_ROLES, PATTERN_OVERRIDES } from './library.js';
+import { GS_EQUIPMENT, GS_FAMILIES, GS_EXERCISES, GS_VIDEOS, gsVideo, EXERCISE_ROLES, PATTERN_OVERRIDES, ARCHIVED_V40, ROLE_V40 } from './library.js';
 import { splitCategories, splitLunges } from './categories.js';
 
 export const EQUIPMENT = [
@@ -239,7 +239,7 @@ export function seed() {
   ];
 
   const s = splitCategories({
-    version: 39,
+    version: 40,
     savedAt: null, // when this data was last saved (store.js save()); compared with the IndexedDB copy
     settings: {
       weekStartDay: 1, // Monday
@@ -297,5 +297,10 @@ export function seed() {
   });
   splitLunges(s); // lunges and single-leg work as their own category
   addFoot(s); // the foot strength routine (js/foot.js), with its morning-check part
+  const arch = new Set([...ARCHIVED_V40, 'gs-bulgarian-single-legs']);
+  for (const e of s.exercises) {
+    if (arch.has(e.id)) e.archived = true;
+    if (ROLE_V40[e.id]) e.role = ROLE_V40[e.id];
+  }
   return s;
 }

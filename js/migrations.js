@@ -2,7 +2,7 @@
 import { seed, defaultAnytime, HYPER_PRO_ONLY, gsExercise, EQUIPMENT, NOT_IN_BASEMENT, JUMP_TIER, JUMP_SCHEMES, COND_TIER, COND_SCHEMES, WAVE_SCHEMES, COND_FAMILY, condExercise, DEFAULT_PRESETS } from './seed.js';
 import { addThpPlan } from './thp.js';
 import { splitCategories, splitLunges } from './categories.js';
-import { GS_EQUIPMENT, GS_FAMILIES, GS_EXERCISES, GS_VIDEOS, gsVideo, EXERCISE_ROLES, PATTERN_OVERRIDES } from './library.js';
+import { GS_EQUIPMENT, GS_FAMILIES, GS_EXERCISES, GS_VIDEOS, gsVideo, EXERCISE_ROLES, PATTERN_OVERRIDES, ARCHIVED_V40, ROLE_V40 } from './library.js';
 import { gsMobilityExercises, addMcgill, addFlow } from './mobility.js';
 import { addFoot } from './foot.js';
 import { guessRegion, guessExplosive, guessRole, isJump } from './logic.js';
@@ -327,6 +327,19 @@ export function migrate(s) {
   if (s.version < 39) {
     for (const w of WAVE_SCHEMES) if (!s.schemes.some(x => x.id === w.id)) s.schemes.push(structuredClone(w));
     s.version = 39;
+  }
+  if (s.version < 40) {
+    const arch = new Set(ARCHIVED_V40);
+    // Archive whichever Bulgarian split squat duplicate isn't being used (prefer keeping ex-bss on a tie).
+    const used = id => (s.sets || []).some(x => x.exerciseId === id && x.done);
+    const bssUsed = used('ex-bss'), gslUsed = used('gs-bulgarian-single-legs');
+    if (gslUsed && !bssUsed) arch.add('ex-bss');
+    else arch.add('gs-bulgarian-single-legs');
+    for (const e of s.exercises || []) {
+      if (arch.has(e.id)) e.archived = true;
+      if (ROLE_V40[e.id]) e.role = ROLE_V40[e.id];
+    }
+    s.version = 40;
   }
   return s;
 }

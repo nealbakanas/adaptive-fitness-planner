@@ -1006,7 +1006,8 @@ test('automatic T1/T2 picks never use accessories (no T2 clamp curls); a goal yo
   const r = L.buildSuggestion(s, ci({ minutes: 60, fatigue: 3 }));
   const pu = r.blocks.find(b => b.slotId === 'g-pu');
   ok(!pu || !ex(pu.exerciseId).equipment.includes('dip-belt'), `a T3 pull-up goal uses an unweighted move: ${pu && ex(pu.exerciseId).name}`);
-  // Your own goal for an accessory at T2 still works.
+  // Your own goal for an unarchived accessory at T2 still works.
+  ex('gs-clamp-curls').archived = false;
   s.slots.push({ id: 'g-clamp', familyId: 'fam-grip', exerciseId: 'gs-clamp-curls', tier: 'T2', quota: 1, priority: 3 });
   ok(L.buildSuggestion(s, ci({ minutes: 60, fatigue: 1 })).blocks.some(b => b.exerciseId === 'gs-clamp-curls' && b.tier === 'T2'), 'named T2 goal honoured');
   // Roles: reviewed for the library, guessed for your own exercises, kept by the upgrade.
@@ -3554,6 +3555,21 @@ test('wave and build-up schemes: schemeReps sums wave, waveSetLoad ramps by % of
   const up = migrate(old);
   eq(up.version, CURRENT_VERSION);
   ok(up.schemes.some(x => x.id === 's-w-321') && up.schemes.some(x => x.id === 's-w-2s') && up.schemes.some(x => x.id === 's-w-3s') && up.schemes.some(x => x.id === 's-w-1s'), 'v39 migration adds all wave schemes');
+});
+
+test('v40 catalog cleanup archives unwanted exercises, reclassifies accessories, and keeps whichever Bulgarian duplicate is used', () => {
+  const s = seed();
+  s.version = 39;
+  for (const e of s.exercises) e.archived = false;
+  s.sets.push({ id: 'used-gsl', exerciseId: 'gs-bulgarian-single-legs', done: true, loggedAt: Date.now() });
+  const up = migrate(s);
+  const ex = id => up.exercises.find(e => e.id === id);
+  eq(up.version, CURRENT_VERSION);
+  ok(ex('gs-chest-supported-row').archived && ex('ex-hip-thrust').archived && ex('ex-belt-squat').archived && ex('gs-plate-side-step-ups').archived && ex('gs-clamp-curls').archived, 'selected exercises archived');
+  ok(!ex('gs-snatch-grip-rdl').archived && ex('gs-snatch-grip-rdl').role === 'main', 'snatch grip RDL kept as main');
+  ok(!ex('gs-barbell-single-leg-squat').archived && ex('gs-barbell-single-leg-squat').role === 'main', 'barbell single-leg squat kept as main');
+  eq([ex('gs-single-leg-db-rdl').role, ex('gs-db-z-press').role, ex('gs-deficit-split-squat').role, ex('gs-elevated-split-squat').role], ['accessory', 'accessory', 'accessory', 'accessory']);
+  ok(!ex('gs-bulgarian-single-legs').archived && ex('ex-bss').archived, 'keeps Bulgarian duplicate with logged sets');
 });
 
 test('slimHistory strips null/empty optional keys and zero restSec from finished sets', () => {
