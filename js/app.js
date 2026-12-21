@@ -1534,6 +1534,45 @@ function presetsStrip() {
   </div>`;
 }
 
+// Prior week's finished workouts offered as 1-tap starting templates (same weekday as today first).
+function priorWeekTemplates() {
+  const today = new Date(), todayDow = today.getDay(), todayKey = L.dayKey();
+  const cutoff = L.startOfDay() - 14 * 864e5;
+  const valid = state.sessions.filter(s => {
+    if (s.status !== 'done' || s.day === todayKey || (s.firstSetAt ?? s.checkinAt ?? 0) < cutoff) return false;
+    return (s.blocks || []).some(b => {
+      const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
+      return ex && !ex.archived && sc;
+    });
+  });
+  const dowOf = s => new Date(s.firstSetAt ?? s.checkinAt ?? 0).getDay();
+  const sameDay = valid.filter(s => dowOf(s) === todayDow).sort((a, b) => (b.firstSetAt ?? b.checkinAt ?? 0) - (a.firstSetAt ?? a.checkinAt ?? 0));
+  const others = valid.filter(s => dowOf(s) !== todayDow).sort((a, b) => (b.firstSetAt ?? b.checkinAt ?? 0) - (a.firstSetAt ?? a.checkinAt ?? 0));
+  return [...sameDay.slice(0, 1), ...others.slice(0, 3)];
+}
+
+function repeatLastWeekCard() {
+  const list = priorWeekTemplates();
+  if (!list.length) return '';
+  const todayDow = new Date().getDay();
+  const row = s => {
+    const t = s.firstSetAt ?? s.checkinAt ?? 0;
+    const d = new Date(t);
+    const weekday = d.toLocaleDateString(undefined, { weekday: 'long' });
+    const label = d.getDay() === todayDow ? `Last ${weekday}` : `${weekday}, ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+    const names = (s.blocks || []).map(b => exOf(b.exerciseId)?.name).filter(Boolean);
+    const preview = names.slice(0, 4).join(', ') + (names.length > 4 ? ` +${names.length - 4}` : '');
+    return `<button class="row" data-act="repeatSession" data-id="${esc(s.id)}">
+      <span class="grow"><b>${esc(label)}</b><br><span class="meta">${esc(preview)}</span></span>
+      <span class="meta">${names.length} · ~${round(L.blocksMinutes(state, s.blocks || [], s.locationId))}m</span></button>`;
+  };
+  const [first, ...rest] = list;
+  return `<details class="card minirow repeatcard" ${ui.repeatOpen ? 'open' : ''} data-repeatopen>
+    <summary><span><b>Repeat last week</b></span><span class="meta">${esc(new Date(first.firstSetAt ?? first.checkinAt ?? 0).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))} · ${(first.blocks || []).length} moves</span></summary>
+    <div class="list">${row(first)}${rest.map(row).join('')}</div>
+  </details>`;
+}
+
 function viewCheckin() {
   const ci = ui.ci;
   if (ci.skip?.length && ci.skipDay !== L.dayKey()) { ci.skip = []; delete ci.skipDay; } // a skip is for the day
@@ -1558,7 +1597,7 @@ function viewCheckin() {
     const last = [...doneToday].sort((a, b) => (b.endedAt ?? b.checkinAt) - (a.endedAt ?? a.checkinAt))[0];
     h += `<div class="card muted">Done today · ${sets} sets <button class="link" data-act="sessionContinue" data-id="${esc(last.id)}">Continue</button></div>`;
   }
-  h += programDayCard() + openGoalsCard(ci);
+  h += programDayCard() + openGoalsCard(ci) + repeatLastWeekCard();
   const where = ci.locationIds?.length ? ci.locationIds : [ci.locationId];
   if (state.locations.length > 1) {
     h += `<div class="field"><label>Where</label><div class="seg">${state.locations.map(l =>
@@ -4422,6 +4461,37 @@ const actions = {
     ui.mix[d.t] = Math.max(0, Math.min(max, ui.mix[d.t] + Number(d.d)));
     render();
   },
+  repeatSession: d => {
+    const src = L.byId(state.sessions, d.id);
+    if (!src) return;
+    const idMap = new Map();
+    const kept = (src.blocks || []).filter(b => {
+      const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
+      return ex && !ex.archived && sc;
+    });
+    if (!kept.length) return toast('No usable exercises left in that workout');
+    const blocks = kept.map(b => {
+      const id = L.uid();
+      idMap.set(b.id, id);
+      return { id, tier: b.tier, slotId: slotIdFor(b.exerciseId, b.tier), exerciseId: b.exerciseId, schemeId: b.schemeId, swaps: [], ...(b.pairOf ? { pairOf: b.pairOf } : {}) };
+    });
+    for (const b of blocks) {
+      if (b.pairOf) {
+        const mapped = idMap.get(b.pairOf);
+        if (mapped) b.pairOf = mapped;
+        else delete b.pairOf;
+      }
+    }
+    createSession(blocks, 'custom', {
+      composing: true,
+      repeatedFrom: src.id,
+      locationId: ui.ci.locationId ?? src.locationId,
+      locationIds: ui.ci.locationIds ?? src.locationIds,
+      minutes: src.minutes ?? ui.ci.minutes,
+    });
+    render(); window.scrollTo(0, 0);
+    toast('Loaded from last week — adjust anything before starting');
+  },
   mixBuild: () => {
     const mix = { ...ui.mix };
     const pinnedSlots = [...(ui.pinnedSlots || [])];
@@ -6232,6 +6302,7 @@ document.addEventListener('toggle', e => {
   if (e.target.hasAttribute?.('data-skip')) ui.skipOpen = e.target.open;
   if (e.target.hasAttribute?.('data-mornopen')) ui.mornOpen = e.target.open;
   if (e.target.hasAttribute?.('data-footopen')) ui.footOpen = e.target.open;
+  if (e.target.hasAttribute?.('data-repeatopen')) ui.repeatOpen = e.target.open;
 }, true);
 
 function addEquipment(el) {
