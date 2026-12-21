@@ -1551,26 +1551,64 @@ function priorWeekTemplates() {
   return [...sameDay.slice(0, 1), ...others.slice(0, 3)];
 }
 
+// Compact load preview for a block being repeated from a past session, highlighting progression vs last time.
+function repeatLoadBadge(b, ex, sc) {
+  if (!ex || !sc || ex.metric !== 'load_reps') return '';
+  const u = unit();
+  const prefix = ex.bodyweight ? 'BW+' : '';
+  if (sc.loadPct?.length) {
+    const top = L.waveSetLoad(state, ex, b.tier, sc, sc.loadPct.length - 1);
+    return top != null ? `up to ${prefix}${top}${ex.bodyweight ? '' : ` ${u}`}` : '';
+  }
+  const prog = L.progression(state, ex, b.tier, sc);
+  if (prog) {
+    const diff = prog.load - prog.last.load;
+    const tag = prog.up ? ` <b class="up">(+${diff})</b>` : prog.down ? ` <span class="warn">(${diff})</span>` : ' (repeat)';
+    return `${prefix}${prog.load}${ex.bodyweight ? '' : ` ${u}`}${tag}`;
+  }
+  const load = L.targetLoad(state, ex, b.tier, sc);
+  return load != null ? `${prefix}${load}${ex.bodyweight ? '' : ` ${u}`}` : '';
+}
+
 function repeatLastWeekCard() {
   const list = priorWeekTemplates();
   if (!list.length) return '';
   const todayDow = new Date().getDay();
-  const row = s => {
+  const [first, ...rest] = list;
+  const ft = first.firstSetAt ?? first.checkinAt ?? 0;
+  const fd = new Date(ft);
+  const fDay = fd.toLocaleDateString(undefined, { weekday: 'long' });
+  const heading = fd.getDay() === todayDow ? `Last ${fDay} you did:` : `Last workout (${fDay}):`;
+  const validBlocks = (first.blocks || []).filter(b => {
+    const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
+    return ex && !ex.archived && sc;
+  });
+  const lines = validBlocks.map(b => {
+    const ex = exOf(b.exerciseId), sc = schOf(b.schemeId);
+    const loadHtml = repeatLoadBadge(b, ex, sc);
+    return `<div class="repeatline">
+      <span class="tier ${esc(b.tier)}">${esc(b.tier)}</span>
+      <span class="rname">${esc(ex.name)}</span>
+      <span class="meta rmeta">${esc(sc.name)}${loadHtml ? ` · ${loadHtml}` : ''}</span>
+    </div>`;
+  }).join('');
+  const otherRows = rest.map(s => {
     const t = s.firstSetAt ?? s.checkinAt ?? 0;
     const d = new Date(t);
     const weekday = d.toLocaleDateString(undefined, { weekday: 'long' });
-    const label = d.getDay() === todayDow ? `Last ${weekday}` : `${weekday}, ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+    const label = `${weekday}, ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
     const names = (s.blocks || []).map(b => exOf(b.exerciseId)?.name).filter(Boolean);
     const preview = names.slice(0, 4).join(', ') + (names.length > 4 ? ` +${names.length - 4}` : '');
     return `<button class="row" data-act="repeatSession" data-id="${esc(s.id)}">
       <span class="grow"><b>${esc(label)}</b><br><span class="meta">${esc(preview)}</span></span>
       <span class="meta">${names.length} · ~${round(L.blocksMinutes(state, s.blocks || [], s.locationId))}m</span></button>`;
-  };
-  const [first, ...rest] = list;
-  return `<details class="card minirow repeatcard" ${ui.repeatOpen ? 'open' : ''} data-repeatopen>
-    <summary><span><b>Repeat last week</b></span><span class="meta">${esc(new Date(first.firstSetAt ?? first.checkinAt ?? 0).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))} · ${(first.blocks || []).length} moves</span></summary>
-    <div class="list">${row(first)}${rest.map(row).join('')}</div>
-  </details>`;
+  }).join('');
+  return `<div class="card repeatcard">
+    <div class="gbhead"><b>${esc(heading)}</b><span class="meta">${esc(fd.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))} · ~${round(L.blocksMinutes(state, validBlocks, first.locationId))}m</span></div>
+    <div class="repeatlines">${lines}</div>
+    <button class="primary small repeatbtn" data-act="repeatSession" data-id="${esc(first.id)}">Repeat this workout</button>
+    ${otherRows ? `<details class="repeatmore" ${ui.repeatOpen ? 'open' : ''} data-repeatopen><summary class="meta">Other recent workouts (${rest.length})</summary><div class="list">${otherRows}</div></details>` : ''}
+  </div>`;
 }
 
 function viewCheckin() {

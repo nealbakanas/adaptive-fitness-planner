@@ -691,6 +691,17 @@ details.card.minirow > summary { list-style: none; display: flex; align-items: c
 details.card.minirow > summary::-webkit-details-marker { display: none; }
 details.card.minirow > summary .meta { font-size: 13px; }
 details.card.minirow[open] > summary { margin-bottom: 8px; }
+.repeatcard { margin: 8px 0 12px; }
+.repeatlines { display: flex; flex-direction: column; gap: 5px; margin: 6px 0 10px; }
+.repeatline { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.repeatline .tier { flex: none; font-size: 11px; padding: 1px 5px; min-height: 0; }
+.repeatline .rname { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repeatline .rmeta { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.repeatline .up { color: var(--good); }
+.repeatline .warn { color: var(--warn); }
+.repeatbtn { width: 100%; }
+.repeatmore { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.repeatmore > summary { cursor: pointer; font-size: 13px; padding: 2px 0; }
 
 /* Compact 1-screen Workout Composer */
 .chead { margin: 4px 0 10px; }

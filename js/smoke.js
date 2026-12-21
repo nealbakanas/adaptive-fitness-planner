@@ -156,7 +156,7 @@ step('choose the mix, weekly goals, presets, compact composer, then regenerate',
   const firstAfter = qa('.composer-list .crow:not(.paired) .cname')[0].innerText;
   const secondAfter = qa('.composer-list .crow:not(.paired) .cname')[1].innerText;
   check('composer reorder moves group up', firstAfter === secondBefore && secondAfter === firstBefore, `${firstBefore},${secondBefore} -> ${firstAfter},${secondAfter}`);
-  // Repeat last week: seeds a done workout 7 days ago and confirms it opens as a template in the Composer.
+  // Repeat last week: seeds a done workout 7 days ago and confirms the inline "Last <weekday> you did:" preview shows progressed loads.
   const lwAt = Date.now() - 7 * 864e5;
   const lwSess = {
     id: 'lw-sess', day: L.dayKey(lwAt), status: 'done', source: 'custom', locationId: 'loc-basement', minutes: 45,
@@ -168,7 +168,7 @@ step('choose the mix, weekly goals, presets, compact composer, then regenerate',
   };
   state.sessions.push(lwSess);
   click('[data-act=recheck]');
-  check('Repeat last week card appears on Check-in', !!q('[data-repeatopen]') && /Repeat last week/.test(q('[data-repeatopen] summary').textContent));
+  check('Repeat last week preview card appears on Check-in', !!q('.repeatcard') && /Last \w+ you did:/.test(q('.repeatcard').textContent) && /Power clean/.test(q('.repeatcard').textContent) && /Wave 3-2-1/.test(q('.repeatcard').textContent));
   click('[data-act=repeatSession][data-id=lw-sess]');
   check('repeating opens Composer with same moves and remapped pairing', !!q('.composer-list')
     && qa('.composer-list .cname').map(x => x.innerText).join() === 'Power clean,Calf raise'
